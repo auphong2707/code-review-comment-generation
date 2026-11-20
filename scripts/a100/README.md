@@ -130,6 +130,9 @@ RCG_HF_SYNC=0 bash scripts/a100/revision.slurm
 
 ## 5. Logs
 
+The job uses `/tmp` on the compute node for temporary files so dataset workers
+can create Unix sockets within the system path limit.
+
 Everything is under `assets/logs/spartan/`:
 
 | File | Content |

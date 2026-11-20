@@ -71,7 +71,7 @@ touch "$hf_venv/bin/hf"
 cat > "$B/pool" <<'EOF'
 #!/usr/bin/env bash
 [[ ! -e "$FAKE/pool-wait" ]] || trap 'exit 75' TERM     # like pool.sh: checkpoint, exit 75
-echo "fake pool on ${CUDA_VISIBLE_DEVICES:-none} root=$RCG_ROOT logs=$RCG_POOL_LOG_ROOT"
+echo "fake pool on ${CUDA_VISIBLE_DEVICES:-none} root=$RCG_ROOT logs=$RCG_POOL_LOG_ROOT tmp=$TMPDIR"
 touch "$FAKE/pool-ran"
 mkdir -p "$STATE/done"; touch "$STATE/done/1"; sleep 0.6; touch "$STATE/done/2"; sleep 0.6
 [[ ! -e "$FAKE/pool-wait" ]] || { while :; do sleep 0.1; done; }
@@ -136,7 +136,7 @@ rc=0; RCG_SKIP_INPUT_CHECK=0 bash "$JOB" > "$scratch/out" 2>&1 || rc=$?
 # 3. Full job: six sections with banners and logs, HF check before the pool, per-section
 #    report, progress tables, pushes during and after the campaign, exit 0, no resubmit.
 reset
-[[ $(job 2 HF_VENV=) == 0 ]] || fail "job exit"
+[[ $(job 2 HF_VENV= TMPDIR="$scratch/a-path-from-the-submit-environment-that-is-too-long-for-dataset-worker-manager-sockets") == 0 ]] || fail "job exit"
 for s in 01-environment 02-hf-status 03-inputs 04-campaign 05-hf-push 06-summary; do
     [[ -s "$LOGS/900/$s.log" ]] || fail "missing section log $s"
     n="${s%%-*}" name="${s#*-}"
@@ -154,6 +154,7 @@ grep -q '^section A: Phase A: selected scope complete' "$scratch/out" && grep -q
 grep -qE '^judge llama-legacy +scored files: 0' "$scratch/out" || fail "judge status"
 grep -q 'OK judge weights' "$LOGS/900/03-inputs.log" || fail "inputs"
 grep -q "fake pool on 0,1" "$LOGS/900/04-campaign-pool.log" && grep -q "logs=$R/assets/logs/a100/pool" "$LOGS/900/04-campaign-pool.log" || fail "pool env"
+grep -q ' tmp=/tmp$' "$LOGS/900/04-campaign-pool.log" || fail "pool temp directory"
 grep -q -- '-- progress ' "$scratch/out" && grep -qE '^group +done +total' "$scratch/out" || fail "progress table"
 grep -q 'pool exit 0' "$scratch/out" && grep -q 'Campaign complete.' "$scratch/out" || fail "summary"
 (( $(calls hf-calls) >= 2 )) || fail "expected a push during the campaign and one at the end ($(calls hf-calls))"

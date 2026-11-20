@@ -153,11 +153,14 @@ sec_environment() {
     fi
     [[ "${RCG_PYTHON:-}" == /* && -x "$RCG_PYTHON" ]] || { echo "$PYTHON_SETUP_HINT" >&2; return 2; }
     export PATH="$(dirname "$RCG_PYTHON"):$PATH"
+    # Dataset worker managers need a short path for their Unix-domain sockets.
+    export TMPDIR=/tmp
     export RCG_ROOT="$ROOT" RCG_TARGET_GPU="${RCG_TARGET_GPU:-a100_80gb}" WANDB_MODE="${WANDB_MODE:-offline}"
     export WANDB__SERVICE_WAIT="${WANDB__SERVICE_WAIT:-300}"     # 30 s default failed task 35 (2026-10-29)
     export RCG_POOL_LOG_ROOT="${RCG_POOL_LOG_ROOT:-$TASK_LOGS/pool}"
     export HF_HOME="${HF_HOME:-$ROOT/assets/cache/huggingface}" NLTK_DATA="${NLTK_DATA:-$ROOT/assets/cache/nltk_data}"
     echo "python $RCG_PYTHON"
+    echo "temporary files: $TMPDIR"
     "$RCG_PYTHON" -c 'import sys, torch; print("python", sys.version.split()[0], "torch", torch.__version__,
         "cuda", torch.version.cuda, "devices", torch.cuda.device_count())' || { echo "torch import failed" >&2; return 2; }
     local gpus="${SLURM_GPUS_ON_NODE:-}" listed count small
