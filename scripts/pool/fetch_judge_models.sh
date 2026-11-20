@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Download missing LLM-judge weights into assets/models/llm-judge/. Run on the Spartan
-# login node (it has internet) from the repository root, with dieuvh_phuc_codereview activated:
+# login node (it has internet) from the repository root:
 #   bash scripts/pool/fetch_judge_models.sh
 # Reads HF_TOKEN from .env. Llama-3.1-8B-Instruct is gated: the HF account must be
 # approved on its model page, and a fine-grained token also needs "Read access to
@@ -10,7 +10,13 @@ cd "${RCG_ROOT:-$PWD}"
 [[ -f scripts/pool/run_chunk.sh ]] || { echo "Run from the repository root" >&2; exit 2; }
 if [[ -f .env ]]; then set -a; source ./.env; set +a; fi
 : "${HF_TOKEN:?Set HF_TOKEN (in .env or the environment)}"
-command -v hf >/dev/null || { echo "'hf' not found; activate dieuvh_phuc_codereview" >&2; exit 2; }
+hf_venv="${HF_VENV:-$HOME/.cache/rcg-hf-cli}"
+if [[ -x "$hf_venv/bin/python" && -f "$hf_venv/bin/hf" ]]; then
+    hf_command=("$hf_venv/bin/python" -I "$hf_venv/bin/hf")
+else
+    command -v hf >/dev/null || { echo "Hugging Face CLI missing in $hf_venv and on PATH" >&2; exit 2; }
+    hf_command=(hf)
+fi
 export HF_HUB_DISABLE_TELEMETRY=1
 
 fetch() {
@@ -24,7 +30,7 @@ fetch() {
         return 1
     fi
     # Only the HF-format safetensors/tokenizer are used; skip Meta's original/ checkpoint.
-    hf download "$repo" --local-dir "$dest" --exclude 'original/*'
+    "${hf_command[@]}" download "$repo" --local-dir "$dest" --exclude 'original/*'
 }
 
 [[ -s assets/models/llm-judge/Qwen2.5-Coder-3B-Instruct/config.json ]] ||

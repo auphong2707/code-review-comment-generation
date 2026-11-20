@@ -47,6 +47,14 @@ login node with `bash scripts/a100/revision.slurm --hf-sync-only`. Rsyncing them
   `assets/models/llm-judge/Llama-3.1-8B-Instruct`. Fetch them on the login node with
   `bash scripts/pool/fetch_judge_models.sh` (needs `HF_TOKEN` in `.env` with gated-repo
   read access). The launcher refuses to submit while either is incomplete.
+  The fetch script prefers the isolated Hugging Face CLI in `~/.cache/rcg-hf-cli`.
+  Create it once if needed.
+
+  ```bash
+  python -m venv "$HOME/.cache/rcg-hf-cli"
+  "$HOME/.cache/rcg-hf-cli/bin/python" -m pip install 'huggingface-hub==0.34.3'
+  ```
+
 - `assets/models/llm-as-judge/table-results/inputs/` (54 legacy judge inputs, read-only).
 - Base model caches (CodeT5, PLBART, Qwen 0.5B/7B/14B, metric models) under
   `assets/cache/huggingface`. If the cache is empty they download at first use, which needs
