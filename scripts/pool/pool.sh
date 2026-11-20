@@ -23,7 +23,9 @@ JOB="${SLURM_JOB_ID:-local-$$}"
 LOGS="${RCG_POOL_LOG_ROOT:-$ROOT/assets/logs/a100/pool}/${JOB%%.*}"
 BUDGET="${RCG_POOL_BUDGET_GIB:-70}"          # of 80 GiB; admission policy caps a task at 76
 CONTEXT="${RCG_POOL_CONTEXT_GIB:-2}"         # CUDA context + allocator slack per process
-MAX_PER_GPU="${RCG_POOL_MAX_PER_GPU:-4}"
+default_max_per_gpu=4
+[[ "${RCG_A100_ATTENTION:-sdpa}" != eager ]] || default_max_per_gpu=1
+MAX_PER_GPU="${RCG_POOL_MAX_PER_GPU:-$default_max_per_gpu}"
 LAUNCH_GAP="${RCG_POOL_LAUNCH_GAP:-30}"      # stagger model loads (host RAM, NFS)
 POLL="${RCG_POOL_POLL:-15}"
 MARGIN="${RCG_POOL_MARGIN:-1800}"            # stop launching/checkpoint this long before walltime
