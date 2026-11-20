@@ -15,6 +15,10 @@ export FAKE="$scratch" RCG_ROOT="$R" RCG_PYTHON="$B/python" RCG_SBATCH="$B/sbatc
 export RCG_NVIDIA_SMI="$B/nvidia-smi" RCG_SKIP_INPUT_CHECK=1 HF_HOME="$scratch/hf-home"
 export RCG_SPARTAN_POOL_CMD="bash $B/pool" RCG_SPARTAN_POLL=0.2 RCG_SPARTAN_PUSH_EVERY=0 RCG_SPARTAN_PROGRESS_EVERY=0
 unset SLURM_JOB_ID SLURM_JOB_NAME SLURM_GPUS_ON_NODE SLURM_CPUS_PER_TASK SLURM_CPUS_ON_NODE SLURM_SUBMIT_DIR PBS_JOBID CUDA_VISIBLE_DEVICES RCG_SPARTAN_ACCOUNT HF_TOKEN RCG_HF_SYNC
+unset RCG_HF
+export HOME="$scratch/home" HF_VENV="$scratch/missing-hf-venv"
+hf_venv="$HOME/.cache/rcg-hf-cli"
+mkdir -p "$hf_venv/bin"
 JOB="$R/scripts/a100/revision.slurm"
 STATE="$R/assets/results/revision-a100-native/.pool"
 LOGS="$R/assets/logs/spartan"
@@ -51,6 +55,18 @@ cat > "$B/hf" <<'EOF'
 printf "%s\n" "$*" >> "$FAKE/hf-calls"; [[ -n "${HF_TOKEN:-}" ]] || { echo "no token passed" >&2; exit 5; }
 echo "$HF_TOKEN" > "$FAKE/hf-token"; [[ -e "$FAKE/sbatch-calls" ]] && echo after >> "$FAKE/hf-order" || echo before >> "$FAKE/hf-order"
 EOF
+cat > "$hf_venv/bin/python" <<'EOF'
+#!/usr/bin/env bash
+[[ "$1" == -I ]] || exit 9
+shift
+case "$1" in
+    -) echo sync >> "$FAKE/hf-venv-calls"; exec "$FAKE/bin/python" "$@" ;;
+    "${0%/python}/hf") shift; echo upload >> "$FAKE/hf-venv-calls"; exec "$FAKE/bin/hf" "$@" ;;
+    *) exit 9 ;;
+esac
+EOF
+chmod +x "$hf_venv/bin/python"
+touch "$hf_venv/bin/hf"
 # Fake pool: completes two tasks over ~1 s, then exits with $FAKE/pool-rc.
 cat > "$B/pool" <<'EOF'
 #!/usr/bin/env bash
@@ -65,7 +81,7 @@ chmod +x "$B"/*
 export STATE
 fail() { echo "FAIL: $*" >&2; [[ -f "$scratch/out" ]] && tail -40 "$scratch/out" >&2; exit 1; }
 reset() {
-    rm -rf "$R/assets/results" "$LOGS" "$R/assets/logs/a100" "$R/.env" "$scratch"/{sbatch-calls,sbatch-env,sync-calls,sync-rc,hf-calls,hf-token,hf-order,pool-rc,pool-ran,pool-wait,queued,squeue-fail,out}
+    rm -rf "$R/assets/results" "$LOGS" "$R/assets/logs/a100" "$R/.env" "$scratch"/{sbatch-calls,sbatch-env,sync-calls,sync-rc,hf-calls,hf-token,hf-order,hf-venv-calls,pool-rc,pool-ran,pool-wait,queued,squeue-fail,out}
     printf '0, NVIDIA A100-SXM4-80GB, 81920\n1, NVIDIA A100-SXM4-80GB, 81920\n' > "$scratch/gpus"
     echo 'HF_TOKEN="hf_FAKEtokenFAKEtokenFAKEtokenFAKEtoken12"' > "$R/.env"
 }
@@ -118,7 +134,7 @@ rc=0; RCG_SKIP_INPUT_CHECK=0 bash "$JOB" > "$scratch/out" 2>&1 || rc=$?
 # 3. Full job: six sections with banners and logs, HF check before the pool, per-section
 #    report, progress tables, pushes during and after the campaign, exit 0, no resubmit.
 reset
-[[ $(job 2) == 0 ]] || fail "job exit"
+[[ $(job 2 HF_VENV=) == 0 ]] || fail "job exit"
 for s in 01-environment 02-hf-status 03-inputs 04-campaign 05-hf-push 06-summary; do
     [[ -s "$LOGS/900/$s.log" ]] || fail "missing section log $s"
     n="${s%%-*}" name="${s#*-}"
@@ -139,6 +155,7 @@ grep -q "fake pool on 0,1" "$LOGS/900/04-campaign-pool.log" && grep -q "logs=$R/
 grep -q -- '-- progress ' "$scratch/out" && grep -qE '^group +done +total' "$scratch/out" || fail "progress table"
 grep -q 'pool exit 0' "$scratch/out" && grep -q 'Campaign complete.' "$scratch/out" || fail "summary"
 (( $(calls hf-calls) >= 2 )) || fail "expected a push during the campaign and one at the end ($(calls hf-calls))"
+[[ $(grep -cx sync "$scratch/hf-venv-calls") == 1 && $(grep -cx upload "$scratch/hf-venv-calls") == $(calls hf-calls) ]] || fail "default isolated HF virtualenv"
 call=$(tail -1 "$scratch/hf-calls")
 [[ "$call" == "upload-large-folder PhucInAI/code-review-comment-generation $R --repo-type dataset --include "* ]] || fail "push call: $call"
 [[ "$call" == *"assets/logs/spartan/*"* && "$call" == *"--exclude */checkpoint-* */.pool/* *.lock"* && "$call" != *--private* ]] ||
@@ -209,7 +226,8 @@ reset; rc=0; (cd "$R"; SLURM_JOB_ID=900 SLURM_JOB_NAME=dieuvh_phuc_codereview ba
 
 # 9. Login-node HF sync and status: own log, no GPU, no submission.
 reset
-bash "$JOB" --hf-sync-only > "$scratch/out" 2>&1 || fail "hf-sync-only"
+HF_VENV="$hf_venv" HOME="$scratch/no-default" bash "$JOB" --hf-sync-only > "$scratch/out" 2>&1 || fail "hf-sync-only"
+[[ $(cat "$scratch/hf-venv-calls") == sync ]] || fail "explicit HF virtualenv"
 ls "$LOGS"/login-*/02-hf-status.log > /dev/null 2>&1 && [[ $(calls sync-calls) == 1 && $(calls sbatch-calls) == 0 ]] || fail "sync-only log/calls"
 bash "$JOB" --status > "$scratch/out" 2>&1 || fail "status"
 

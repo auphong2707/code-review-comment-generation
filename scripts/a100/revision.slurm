@@ -15,6 +15,7 @@
 # Activate dieuvh_phuc_codereview or set RCG_PYTHON to an absolute interpreter path. Optional:
 # RCG_SPARTAN_ACCOUNT (project, e.g. punim1234 -> --account), RCG_MODULES (modules to load
 # in the job), HF_TOKEN in .env (auto-push), RCG_HF_SYNC=0 (no download: compute node offline).
+# HF_VENV overrides the Hugging Face virtualenv ($HOME/.cache/rcg-hf-cli).
 # Stop the campaign: touch assets/results/revision-a100-native/.pool/stop (drains, no resubmit).
 #
 # The job runs six sections. Each one prints a start/end banner (time, exit code,
@@ -60,6 +61,11 @@ STATE="${RCG_POOL_STATE:-$RESULTS/.pool}"
 LOG_ROOT="${RCG_SPARTAN_LOG_ROOT:-$ROOT/assets/logs/spartan}"   # this file's .out and section logs
 TASK_LOGS="${RCG_LOG_ROOT:-$ROOT/assets/logs/a100}"           # task and pool logs (common.sh, pool.sh)
 HF_REPO="${RCG_HF_REPO:-PhucInAI/code-review-comment-generation}"
+hf_venv="${HF_VENV:-$HOME/.cache/rcg-hf-cli}"
+hf_python=""
+if [[ -x "$hf_venv/bin/python" && -f "$hf_venv/bin/hf" ]]; then
+    hf_python="$hf_venv/bin/python"
+fi
 SBATCH="${RCG_SBATCH:-sbatch}" SQUEUE="${RCG_SQUEUE:-squeue}" NVSMI="${RCG_NVIDIA_SMI:-nvidia-smi}"
 PROGRESS_EVERY="${RCG_SPARTAN_PROGRESS_EVERY:-1800}"
 PUSH_EVERY="${RCG_SPARTAN_PUSH_EVERY:-1200}"
@@ -167,7 +173,9 @@ sec_environment() {
 # Download every in-scope file of the HF dataset that is missing here. Existing local files
 # are never overwritten (they are at least as new as the mirror).
 hf_sync() {
-    "$RCG_PYTHON" - "$HF_REPO" "$ROOT" "${DOWNLOAD_INCLUDE[*]}" "${DOWNLOAD_EXCLUDE[*]}" <<'PY'
+    local sync_python=("$RCG_PYTHON")
+    [[ -z "$hf_python" ]] || sync_python=("$hf_python" -I)
+    "${sync_python[@]}" - "$HF_REPO" "$ROOT" "${DOWNLOAD_INCLUDE[*]}" "${DOWNLOAD_EXCLUDE[*]}" <<'PY'
 import fnmatch, glob, os, sys
 from huggingface_hub import HfApi, snapshot_download
 repo, root, include, exclude = sys.argv[1], sys.argv[2], sys.argv[3].split(), sys.argv[4].split()
@@ -247,10 +255,13 @@ secret_values() {
           while read -r key; do env_value "$key"; echo; done; } | awk 'length($0) >= 12' | sort -u
 }
 hf_push() {
-    local token hf dirs=() leaks
+    local token dirs=() leaks
     token=$(hf_token)
     [[ -n "$token" ]] || { echo "HF_TOKEN not set (.env or environment): auto-push skipped"; return 0; }
-    hf="${RCG_HF:-$(dirname "$RCG_PYTHON")/hf}"
+    local hf_command=("${RCG_HF:-$(dirname "$RCG_PYTHON")/hf}")
+    if [[ -z "${RCG_HF:-}" && -n "$hf_python" ]]; then
+        hf_command=("$hf_python" -I "$hf_venv/bin/hf")
+    fi
     for dir in "$RESULTS" "$JUDGES" "$TASK_LOGS" "$LOG_ROOT"; do [[ -e "$dir" ]] && dirs+=("$dir"); done
     # The dataset is public: refuse to push anything that contains a token pattern (text
     # files) or any .env value (all files, binary wandb records included; weights skipped).
@@ -263,7 +274,7 @@ hf_push() {
     rm -f "$secrets"
     [[ -z "$leaks" ]] || { echo "Possible secret in files to push; push skipped:"; sed 's/^/    /' <<< "$leaks"; return 4; }
     echo "push $(stamp): ${PUSH_INCLUDE[*]} -> https://huggingface.co/datasets/$HF_REPO (public)"
-    HF_TOKEN="$token" HF_HUB_DISABLE_TELEMETRY=1 "$hf" upload-large-folder "$HF_REPO" "$ROOT" --repo-type dataset \
+    HF_TOKEN="$token" HF_HUB_DISABLE_TELEMETRY=1 "${hf_command[@]}" upload-large-folder "$HF_REPO" "$ROOT" --repo-type dataset \
         --include "${PUSH_INCLUDE[@]}" --exclude "${EXCLUDE[@]}" --num-workers "${RCG_HF_UPLOAD_WORKERS:-4}"
 }
 push_log() { local rc=0; { echo "== push $(stamp) (done tasks: $1)"; hf_push; } >> "$LOGDIR/05-hf-push.log" 2>&1 || rc=$?

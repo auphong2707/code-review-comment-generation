@@ -47,7 +47,8 @@ login node with `bash scripts/a100/revision.slurm --hf-sync-only`. Rsyncing them
   `assets/models/llm-judge/Llama-3.1-8B-Instruct`. Fetch them on the login node with
   `bash scripts/pool/fetch_judge_models.sh` (needs `HF_TOKEN` in `.env` with gated-repo
   read access). The launcher refuses to submit while either is incomplete.
-  The fetch script prefers the isolated Hugging Face CLI in `~/.cache/rcg-hf-cli`.
+  The fetch script and the Slurm job prefer the isolated Hugging Face virtualenv
+  in `~/.cache/rcg-hf-cli` for downloads and uploads. Set `HF_VENV` to override it.
   Create it once if needed.
 
   ```bash
@@ -152,7 +153,7 @@ skips the push. A failed push never fails the campaign. Files still being writte
 pushed in a partial state; the next push replaces them, and `tools/campaign_status.py`
 validates every result before it counts. On your machine, `hf download
 PhucInAI/code-review-comment-generation --repo-type dataset --local-dir <dir>` fetches the
-results. Once on the server, `hf upload-large-folder --help` should list `--include`,
+results. On the server, `~/.cache/rcg-hf-cli/bin/hf upload-large-folder --help` should list `--include`,
 `--exclude` and `--num-workers` (huggingface-hub 0.34).
 
 ## 7. Stop, resume, failures
