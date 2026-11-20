@@ -15,6 +15,9 @@ disable_caching()
 from .constants import *
 from .constants import get_dataset_config, is_placeholder_repo
 
+# Single-process mapping avoids the multiprocessing manager's Unix socket.
+_DATASET_MAP_WORKERS = 1 if os.getenv("RCG_DATASET_SERIAL") == "1" else NUM_WORKERS
+
 # Canonical model-name aliases (the 0.5b model has three historical spellings)
 MODEL_NAME_ALIASES = {
     "qwen25-0.5b": "qwen25-0.5b-instruct",
@@ -180,9 +183,9 @@ def prepare_dataset_for_fedm(tokenizer_name: str, subset_percentage: float = 1.0
     train_dataset, val_dataset, test_dataset = _load_split_datasets(dataset_name, subset_percentage)
 
     fn_kwargs = {"tokenizer": tokenizer, "dataset_name": dataset_name}
-    train_dataset = train_dataset.map(tokenize_for_fedm, batched=False, remove_columns=train_dataset.column_names, num_proc=NUM_WORKERS, fn_kwargs=fn_kwargs)
-    val_dataset = val_dataset.map(tokenize_for_fedm, batched=False, remove_columns=val_dataset.column_names, num_proc=NUM_WORKERS, fn_kwargs=fn_kwargs)
-    test_dataset = test_dataset.map(tokenize_for_fedm, batched=False, remove_columns=test_dataset.column_names, num_proc=NUM_WORKERS, fn_kwargs=fn_kwargs)
+    train_dataset = train_dataset.map(tokenize_for_fedm, batched=False, remove_columns=train_dataset.column_names, num_proc=_DATASET_MAP_WORKERS, fn_kwargs=fn_kwargs)
+    val_dataset = val_dataset.map(tokenize_for_fedm, batched=False, remove_columns=val_dataset.column_names, num_proc=_DATASET_MAP_WORKERS, fn_kwargs=fn_kwargs)
+    test_dataset = test_dataset.map(tokenize_for_fedm, batched=False, remove_columns=test_dataset.column_names, num_proc=_DATASET_MAP_WORKERS, fn_kwargs=fn_kwargs)
 
     return train_dataset, val_dataset, test_dataset, tokenizer
 
@@ -332,9 +335,9 @@ def prepare_dataset_for_qwen_llms(tokenizer_name: str, mask_code_loss: bool = Tr
     train_dataset, val_dataset, test_dataset = _load_split_datasets(dataset_name, subset_percentage)
 
     eval_fn_kwargs = {"tokenizer": tokenizer, "dataset_name": dataset_name}
-    train_dataset = train_dataset.map(tokenize_for_qwen_train, batched=False, remove_columns=train_dataset.column_names, num_proc=NUM_WORKERS)
-    val_dataset = val_dataset.map(tokenize_for_qwen_train, batched=False, remove_columns=val_dataset.column_names, num_proc=NUM_WORKERS)
-    test_dataset = test_dataset.map(tokenize_for_qwen_eval, batched=False, remove_columns=test_dataset.column_names, num_proc=NUM_WORKERS, fn_kwargs=eval_fn_kwargs)
+    train_dataset = train_dataset.map(tokenize_for_qwen_train, batched=False, remove_columns=train_dataset.column_names, num_proc=_DATASET_MAP_WORKERS)
+    val_dataset = val_dataset.map(tokenize_for_qwen_train, batched=False, remove_columns=val_dataset.column_names, num_proc=_DATASET_MAP_WORKERS)
+    test_dataset = test_dataset.map(tokenize_for_qwen_eval, batched=False, remove_columns=test_dataset.column_names, num_proc=_DATASET_MAP_WORKERS, fn_kwargs=eval_fn_kwargs)
 
     print(f"Sample tokenized train data point: {train_dataset[0]}")
     print(f"Sample tokenized val data point: {val_dataset[0]}")
@@ -434,7 +437,7 @@ def load_dataset_for_eval(dataset_directory, model_name, tokenizer, dataset_name
         tokenize_function,
         batched=False,
         remove_columns=dataset.column_names,
-        num_proc=NUM_WORKERS,
+        num_proc=_DATASET_MAP_WORKERS,
         fn_kwargs={"tokenizer": tokenizer, "dataset_name": dataset_name}
     )
 
