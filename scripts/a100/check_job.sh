@@ -15,7 +15,7 @@ export FAKE="$scratch" RCG_ROOT="$R" RCG_PYTHON="$B/python" RCG_SBATCH="$B/sbatc
 export RCG_NVIDIA_SMI="$B/nvidia-smi" RCG_SKIP_INPUT_CHECK=1 HF_HOME="$scratch/hf-home"
 export RCG_SPARTAN_POOL_CMD="bash $B/pool" RCG_SPARTAN_POLL=0.2 RCG_SPARTAN_PUSH_EVERY=0 RCG_SPARTAN_PROGRESS_EVERY=0
 unset SLURM_JOB_ID SLURM_JOB_NAME SLURM_GPUS_ON_NODE SLURM_CPUS_PER_TASK SLURM_CPUS_ON_NODE SLURM_SUBMIT_DIR PBS_JOBID CUDA_VISIBLE_DEVICES RCG_SPARTAN_ACCOUNT HF_TOKEN RCG_HF_SYNC
-unset RCG_HF
+unset RCG_HF RCG_SPARTAN_PARTITION
 export HOME="$scratch/home" HF_VENV="$scratch/missing-hf-venv"
 hf_venv="$HOME/.cache/rcg-hf-cli"
 mkdir -p "$hf_venv/bin"
@@ -103,12 +103,14 @@ for g in 1 2 4; do
         fail "preview for $g GPUs: $line"
 done
 line=$(bash "$JOB" --preview 2>/dev/null)
-[[ "$line" == *"--gres=gpu:1 --cpus-per-task=8 --mem=32G "* && "$line" == *"--partition=gpu-a100 "* && "$line" == *"--time=7-00:00:00 "* &&
+[[ "$line" == *"--gres=gpu:1 --cpus-per-task=8 --mem=32G "* && "$line" != *--partition=* && "$line" == *"--time=7-00:00:00 "* &&
    "$line" == *"--job-name=dieuvh_phuc_codereview "* && "$line" == *"RCG_PYTHON=$B/python"* && "$line" == *" $JOB "* ]] || fail "default preview: $line"
 line=$(env -u RCG_PYTHON CONDA_DEFAULT_ENV=dieuvh_phuc_codereview CONDA_PREFIX="$scratch" bash "$JOB" --preview 2>/dev/null)
 [[ "$line" == *"RCG_PYTHON=$B/python"* ]] || fail "active Conda interpreter: $line"
 [[ "$line" != *--account* ]] || fail "account without RCG_SPARTAN_ACCOUNT"
 RCG_SPARTAN_ACCOUNT=punim0001 bash "$JOB" --preview 2>/dev/null | grep -q -- '--account=punim0001' || fail "account flag"
+RCG_SPARTAN_PARTITION=site-gpu bash "$JOB" --preview 2>/dev/null | grep -q -- '--partition=site-gpu' || fail "partition override"
+if grep -q '^#SBATCH .*--partition' "$JOB"; then fail "direct sbatch sets a partition"; fi
 bash "$JOB" --gpus 3 --mem-gb 200 --time 2-12:00:00 --preview 2>/dev/null | grep -q -- '--mem=200G --time=2-12:00:00' || fail "overrides"
 for bad in "--gpus 0" "--gpus 5" "--gpus x" "--mem-gb 999" "--time 8-00:00:00" "--time 12" "--bogus"; do
     rc=0; bash "$JOB" $bad --preview > /dev/null 2>&1 || rc=$?
@@ -184,9 +186,10 @@ reset; echo 1 > "$scratch/sync-rc"
 # 7. Work left at the walltime: the job resubmits itself (same GPUs, after this job,
 #    without leaking its own Slurm variables); not with a stop file.
 reset; echo 75 > "$scratch/pool-rc"; for i in 0 1 2; do echo "$i, NVIDIA A100-SXM4-80GB, 81920"; done > "$scratch/gpus"
-[[ $(job 3 RCG_SPARTAN_MEM_GB=96 RCG_SPARTAN_TIME=7-00:00:00) == 75 ]] || fail "work-left exit"
+[[ $(job 3 RCG_SPARTAN_MEM_GB=96 RCG_SPARTAN_TIME=7-00:00:00 RCG_SPARTAN_PARTITION=site-gpu) == 75 ]] || fail "work-left exit"
 [[ $(calls sbatch-calls) == 1 ]] || fail "continuation not submitted"
 grep -q -- '--gres=gpu:3 --cpus-per-task=24 --mem=96G --time=7-00:00:00' "$scratch/sbatch-calls" &&
+    grep -q -- '--partition=site-gpu' "$scratch/sbatch-calls" &&
     grep -q -- '--dependency=afterany:900' "$scratch/sbatch-calls" || fail "continuation: $(cat "$scratch/sbatch-calls")"
 [[ ! -s "$scratch/sbatch-env" ]] || fail "Slurm variables leaked into the continuation: $(cat "$scratch/sbatch-env")"
 reset; echo 75 > "$scratch/pool-rc"; mkdir -p "$STATE"; touch "$STATE/stop"

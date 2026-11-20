@@ -15,6 +15,7 @@
 # Activate dieuvh_phuc_codereview or set RCG_PYTHON to an absolute interpreter path. Optional:
 # RCG_SPARTAN_ACCOUNT (project, e.g. punim1234 -> --account), RCG_MODULES (modules to load
 # in the job), HF_TOKEN in .env (auto-push), RCG_HF_SYNC=0 (no download: compute node offline).
+# RCG_SPARTAN_PARTITION selects a partition. By default Slurm selects it.
 # HF_VENV overrides the Hugging Face virtualenv ($HOME/.cache/rcg-hf-cli).
 # Stop the campaign: touch assets/results/revision-a100-native/.pool/stop (drains, no resubmit).
 #
@@ -32,7 +33,6 @@
 #   06 summary      final table; if the walltime ends with work left, resubmit this file
 # =====================================================================================
 #SBATCH --job-name=dieuvh_phuc_codereview
-#SBATCH --partition=gpu-a100
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --gres=gpu:1
@@ -94,18 +94,19 @@ duration() { printf '%dh%02dm%02ds' $(($1 / 3600)) $(($1 % 3600 / 60)) $(($1 % 6
 usage() { sed -n '5,13p' "$SELF" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 submit() {    # submit <preview|submit|continue> ; uses GPUS MEM_GB WALLTIME
     local mode="$1" queued
-    [[ "$GPUS" =~ ^[1-4]$ ]] || { echo "--gpus must be 1, 2, 3 or 4 (one gpu-a100 node has 4)" >&2; return 2; }
+    [[ "$GPUS" =~ ^[1-4]$ ]] || { echo "--gpus must be 1, 2, 3 or 4" >&2; return 2; }
     MEM_GB="${MEM_GB:-$((32 * GPUS))}"
     [[ "$MEM_GB" =~ ^[1-9][0-9]{0,2}$ ]] && (( MEM_GB <= MAX_MEM_GB )) ||
         { echo "--mem-gb must be 1..$MAX_MEM_GB" >&2; return 2; }
     [[ "$WALLTIME" =~ ^([0-7]-)?[0-9]{1,3}:[0-5][0-9]:[0-5][0-9]$ ]] ||
-        { echo "--time must be [D-]HH:MM:SS, at most 7 days on gpu-a100" >&2; return 2; }
+        { echo "--time must be [D-]HH:MM:SS" >&2; return 2; }
     [[ "${RCG_PYTHON:-}" == /* ]] || { echo "$PYTHON_SETUP_HINT" >&2; return 2; }
     [[ "$ROOT$RCG_PYTHON" != *,* ]] || { echo "Paths passed with --export cannot contain commas" >&2; return 2; }
-    local args=("$SBATCH" --job-name="$JOB_NAME" --partition="${RCG_SPARTAN_PARTITION:-gpu-a100}" --nodes=1 --ntasks=1
+    local args=("$SBATCH" --job-name="$JOB_NAME" --nodes=1 --ntasks=1
         --gres="gpu:$GPUS" --cpus-per-task=$((CPUS_PER_GPU * GPUS)) --mem="${MEM_GB}G" --time="$WALLTIME"
         --chdir="$ROOT" --output="$LOG_ROOT/%x-%j.out"
         --export="ALL,RCG_ROOT=$ROOT,RCG_PYTHON=$RCG_PYTHON,RCG_SPARTAN_MEM_GB=$MEM_GB,RCG_SPARTAN_TIME=$WALLTIME")
+    [[ -z "${RCG_SPARTAN_PARTITION:-}" ]] || args+=(--partition="$RCG_SPARTAN_PARTITION")
     if [[ -n "${RCG_SPARTAN_ACCOUNT:-}" ]]; then args+=(--account="$RCG_SPARTAN_ACCOUNT")
     elif [[ "$mode" != continue ]]; then echo "note: RCG_SPARTAN_ACCOUNT unset; Slurm uses your default project" >&2; fi
     [[ "$mode" != continue ]] || args+=(--dependency="afterany:$SLURM_JOB_ID")

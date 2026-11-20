@@ -2,8 +2,9 @@
 
 [Spartan](https://rcs-knowledge-hub.atlassian.net/wiki/spaces/KB/pages/880345089/Spartan+HPC)
 runs **Slurm**. The whole campaign is one job file,
-[`revision.slurm`](revision.slurm). It runs on the public `gpu-a100` partition: 4 × A100 80GB,
-32 cores and ~495 GB RAM per node, 7-day maximum walltime, no QoS needed. A job uses
+[`revision.slurm`](revision.slurm). The launcher uses the cluster's default partition.
+Spartan's public `gpu-a100` partition has 4 × A100 80GB, 32 cores and ~495 GB RAM
+per node, a 7-day maximum walltime, and no QoS requirement. A job uses
 1–4 GPUs of one node (default 1), 8 cores per GPU and 32 GB host RAM per GPU (`--mem-gb`
 overrides). Past 2-GPU pools peaked at 14–17 GB.
 
@@ -104,6 +105,9 @@ bash scripts/a100/revision.slurm --gpus 4           # 1, 2, 3 or 4 A100s
 bash scripts/a100/revision.slurm --time 2-00:00:00  # shorter walltime (default 7-00:00:00)
 bash scripts/a100/revision.slurm --status           # per-section progress + queue
 ```
+
+If the default partition has no A100s, use `sinfo -o '%P %a %l %G'` to find the
+GPU partition. On Spartan, select it with `RCG_SPARTAN_PARTITION=gpu-a100 bash scripts/a100/revision.slurm`.
 
 Only one `dieuvh_phuc_codereview` job is queued at a time. Before running, the job checks what is
 already done on Hugging Face: it downloads any in-scope result missing here from the public
