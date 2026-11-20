@@ -141,8 +141,8 @@ All model hyperparameters and training configurations are defined in `src/utils/
 ## Local installation with Conda
 
 The local environment targets Linux x86-64 with an NVIDIA GPU and a driver
-that supports CUDA 11.7. Conda installs Python 3.11, PyTorch 2.0.1, and the
-CUDA 11.7 runtime. For Spartan HPC, follow the [Spartan setup guide](scripts/a100/README.md).
+that supports CUDA 11.7. Use Conda for Python 3.11 and pip for the PyTorch
+CUDA 11.7 wheels. For Spartan HPC, follow the [Spartan setup guide](scripts/a100/README.md).
 
 From the repository root, create `codereview` with Python 3.11 and IPython.
 Then install the CUDA-enabled PyTorch build and the project dependencies.
@@ -150,8 +150,7 @@ Then install the CUDA-enabled PyTorch build and the project dependencies.
 ```bash
 conda create -n codereview python=3.11 ipython pip --override-channels -c conda-forge
 conda activate codereview
-conda install --override-channels -c pytorch -c nvidia -c conda-forge \
-    'pytorch=2.0.1=*cuda11.7*' pytorch-cuda=11.7 'mkl<2024.1'
+pip install torch==2.0.1 torchvision==0.15.2 torchaudio==2.0.2
 DS_BUILD_OPS=0 python -m pip install -r requirements.txt
 ```
 
