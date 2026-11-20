@@ -3,22 +3,22 @@
 # Revision campaign on Spartan HPC (University of Melbourne, Slurm): the single job file.
 # Setup (environment, inputs, .env): scripts/a100/README.md. From the repository root:
 #
-#   bash scripts/a100/revision.slurm                     submit with 2 x A100 80GB (default)
+#   bash scripts/a100/revision.slurm                     submit with 1 x A100 80GB (default)
 #   bash scripts/a100/revision.slurm --gpus 1|2|3|4      submit with that many A100s
 #        [--mem-gb N] [--time D-HH:MM:SS] [--preview]       host RAM (default 32 GB/GPU), walltime
 #                                                           (default 7-00:00:00); --preview prints only
 #   bash scripts/a100/revision.slurm --hf-sync-only      section 2 on the login node (no GPU)
 #   bash scripts/a100/revision.slurm --status            per-section progress (read-only)
-#   sbatch scripts/a100/revision.slurm                   also works (2 GPUs; the output
+#   sbatch scripts/a100/revision.slurm                   also works (1 GPU; the output
 #                                                           directory assets/logs/spartan must exist)
 #
-# Required: RCG_PYTHON = absolute python of the rcg-a100 environment. Optional:
+# Activate dieuvh_phuc_codereview or set RCG_PYTHON to an absolute interpreter path. Optional:
 # RCG_SPARTAN_ACCOUNT (project, e.g. punim1234 -> --account), RCG_MODULES (modules to load
 # in the job), HF_TOKEN in .env (auto-push), RCG_HF_SYNC=0 (no download: compute node offline).
 # Stop the campaign: touch assets/results/revision-a100-native/.pool/stop (drains, no resubmit).
 #
 # The job runs six sections. Each one prints a start/end banner (time, exit code,
-# duration) here in assets/logs/spartan/rcg_revision-<jobid>.out and writes its own log to
+# duration) here in assets/logs/spartan/dieuvh_phuc_codereview-<jobid>.out and writes its own log to
 # assets/logs/spartan/<jobid>/NN-<section>.log:
 #   01 environment  modules, interpreter, torch, allocated GPUs (1-4 x A100 80GB)
 #   02 hf-status    download finished results missing here from the public HF dataset,
@@ -30,18 +30,23 @@
 #                   (after tasks complete, at most every 20 minutes) and once at the end
 #   06 summary      final table; if the walltime ends with work left, resubmit this file
 # =====================================================================================
-#SBATCH --job-name=rcg_revision
+#SBATCH --job-name=dieuvh_phuc_codereview
 #SBATCH --partition=gpu-a100
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --gres=gpu:2
-#SBATCH --cpus-per-task=16
-#SBATCH --mem=64G
+#SBATCH --gres=gpu:1
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=32G
 #SBATCH --time=7-00:00:00
 #SBATCH --output=assets/logs/spartan/%x-%j.out
 set -uo pipefail
 
-JOB_NAME=rcg_revision
+JOB_NAME=dieuvh_phuc_codereview
+CONDA_ENV_NAME=dieuvh_phuc_codereview
+if [[ -z "${RCG_PYTHON:-}" && "${CONDA_DEFAULT_ENV:-}" == "$CONDA_ENV_NAME" && -n "${CONDA_PREFIX:-}" ]]; then
+    export RCG_PYTHON="$CONDA_PREFIX/bin/python"
+fi
+PYTHON_SETUP_HINT="Activate $CONDA_ENV_NAME or set RCG_PYTHON to the absolute Python interpreter path"
 CPUS_PER_GPU=8                   # gpu-a100 node: 32 cores, 4 GPUs
 MAX_MEM_GB=480                   # gpu-a100 node: 495,000 MB
 if [[ -n "${RCG_ROOT:-}" ]]; then ROOT="$RCG_ROOT"
@@ -89,7 +94,7 @@ submit() {    # submit <preview|submit|continue> ; uses GPUS MEM_GB WALLTIME
         { echo "--mem-gb must be 1..$MAX_MEM_GB" >&2; return 2; }
     [[ "$WALLTIME" =~ ^([0-7]-)?[0-9]{1,3}:[0-5][0-9]:[0-5][0-9]$ ]] ||
         { echo "--time must be [D-]HH:MM:SS, at most 7 days on gpu-a100" >&2; return 2; }
-    [[ -n "${RCG_PYTHON:-}" && "$RCG_PYTHON" == /* ]] || { echo "Set RCG_PYTHON to the absolute rcg-a100 python" >&2; return 2; }
+    [[ "${RCG_PYTHON:-}" == /* ]] || { echo "$PYTHON_SETUP_HINT" >&2; return 2; }
     [[ "$ROOT$RCG_PYTHON" != *,* ]] || { echo "Paths passed with --export cannot contain commas" >&2; return 2; }
     local args=("$SBATCH" --job-name="$JOB_NAME" --partition="${RCG_SPARTAN_PARTITION:-gpu-a100}" --nodes=1 --ntasks=1
         --gres="gpu:$GPUS" --cpus-per-task=$((CPUS_PER_GPU * GPUS)) --mem="${MEM_GB}G" --time="$WALLTIME"
@@ -139,7 +144,7 @@ sec_environment() {
         # shellcheck disable=SC2086
         module load $RCG_MODULES || { echo "module load $RCG_MODULES failed" >&2; return 2; }
     fi
-    [[ -n "${RCG_PYTHON:-}" && -x "$RCG_PYTHON" ]] || { echo "Set RCG_PYTHON to the rcg-a100 interpreter (absolute path)" >&2; return 2; }
+    [[ "${RCG_PYTHON:-}" == /* && -x "$RCG_PYTHON" ]] || { echo "$PYTHON_SETUP_HINT" >&2; return 2; }
     export PATH="$(dirname "$RCG_PYTHON"):$PATH"
     export RCG_ROOT="$ROOT" RCG_TARGET_GPU="${RCG_TARGET_GPU:-a100_80gb}" WANDB_MODE="${WANDB_MODE:-offline}"
     export WANDB__SERVICE_WAIT="${WANDB__SERVICE_WAIT:-300}"     # 30 s default failed task 35 (2026-10-29)
@@ -332,7 +337,7 @@ sec_summary() {
 run_job() {
     LOGDIR="$LOG_ROOT/$SLURM_JOB_ID"
     mkdir -p "$LOGDIR"
-    echo "rcg_revision job $SLURM_JOB_ID started $(stamp); section logs in $LOGDIR"
+    echo "$JOB_NAME job $SLURM_JOB_ID started $(stamp); section logs in $LOGDIR"
     section 01 environment sec_environment || exit 2
     section 02 hf-status sec_hf_status || exit 3
     section 03 inputs sec_inputs || exit 2
@@ -341,7 +346,7 @@ run_job() {
     section 05 hf-push sec_push || true          # a failed push never fails the campaign
     section 06 summary sec_summary || true
     (( rc == 0 )) && rc="$POOL_RC"
-    echo "rcg_revision job $SLURM_JOB_ID finished $(stamp), exit $rc"
+    echo "$JOB_NAME job $SLURM_JOB_ID finished $(stamp), exit $rc"
     exit "$rc"
 }
 
@@ -350,7 +355,7 @@ if [[ -n "${SLURM_JOB_ID:-}" && "${SLURM_JOB_NAME:-}" == "$JOB_NAME" ]]; then
     (( $# == 0 )) || { echo "The job takes no arguments; use the launcher options when submitting" >&2; exit 2; }
     run_job
 fi
-mode=submit GPUS=2 MEM_GB="" WALLTIME=7-00:00:00
+mode=submit GPUS=1 MEM_GB="" WALLTIME=7-00:00:00
 while (( $# )); do
     case "$1" in
         --gpus) [[ $# -ge 2 ]] || usage; GPUS="$2"; shift 2 ;;
@@ -365,7 +370,7 @@ done
 case "$mode" in
     status) bash scripts/pool/pool_status.sh
             "$SQUEUE" -u "${USER:-$(id -un)}" -n "$JOB_NAME" 2>/dev/null || true ;;
-    sync) [[ -n "${RCG_PYTHON:-}" && -x "$RCG_PYTHON" ]] || { echo "Set RCG_PYTHON to the rcg-a100 python" >&2; exit 2; }
+    sync) [[ "${RCG_PYTHON:-}" == /* && -x "$RCG_PYTHON" ]] || { echo "$PYTHON_SETUP_HINT" >&2; exit 2; }
           LOGDIR="$LOG_ROOT/login-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$LOGDIR"
           RCG_HF_SYNC=1 section 02 hf-status sec_hf_status ;;
     *) submit "$mode" ;;

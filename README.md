@@ -3,7 +3,7 @@
 This repository contains implementations for training various deep learning models for automated code review generation.
 
 The revision campaign runs on Spartan HPC (University of Melbourne, Slurm, A100 80GB) as one
-job file, `scripts/a100/revision.slurm` (1–4 GPUs, default 2). Before running, the job
+job file, `scripts/a100/revision.slurm` (1–4 GPUs, default 1). Before running, the job
 checks the public Hugging Face results dataset, then runs the campaign, writes a log per
 section and pushes new results back. Setup and usage: [scripts/a100/README.md](scripts/a100/README.md).
 

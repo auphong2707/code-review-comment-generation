@@ -4,7 +4,7 @@
 runs **Slurm**. The whole campaign is one job file,
 [`revision.slurm`](revision.slurm). It runs on the public `gpu-a100` partition: 4 × A100 80GB,
 32 cores and ~495 GB RAM per node, 7-day maximum walltime, no QoS needed. A job uses
-1–4 GPUs of one node (default 2), 8 cores per GPU and 32 GB host RAM per GPU (`--mem-gb`
+1–4 GPUs of one node (default 1), 8 cores per GPU and 32 GB host RAM per GPU (`--mem-gb`
 overrides). Past 2-GPU pools peaked at 14–17 GB.
 
 ## 1. Access
@@ -66,8 +66,8 @@ cd /data/gpfs/projects/<punimXXXX>
 wget https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh
 bash Miniforge3-Linux-x86_64.sh -b -p "$PWD/miniforge3"
 source "$PWD/miniforge3/etc/profile.d/conda.sh"
-conda create -n rcg-a100 python=3.12 pip -y
-conda activate rcg-a100
+conda create -n dieuvh_phuc_codereview python=3.12 pip -y
+conda activate dieuvh_phuc_codereview
 cd code-review-comment-generation
 python -m pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cu124
 python -m pip install -r requirements-server.txt
@@ -75,27 +75,28 @@ export NLTK_DATA="$PWD/assets/cache/nltk_data"
 python -m nltk.downloader -d "$NLTK_DATA" wordnet omw-1.4 punkt punkt_tab
 ```
 
-Keep the `requirements-server.txt` pins. The job only needs the interpreter path:
+The launcher uses the interpreter from the active `dieuvh_phuc_codereview` environment.
+Set `RCG_PYTHON` to an absolute interpreter path to override it. On the CUDA 11.7
+server with PyTorch 2.0.1, activate the existing environment and select eager attention.
 
 ```bash
-export RCG_PYTHON=/data/gpfs/projects/<punimXXXX>/miniforge3/envs/rcg-a100/bin/python
-export RCG_SPARTAN_ACCOUNT=<punimXXXX>        # Slurm --account (optional: default project)
+conda activate dieuvh_phuc_codereview
+export RCG_A100_ATTENTION=eager
 ```
 
-Put both lines in `~/.bashrc` so the job, which inherits your environment, and its
-continuations see them.
+On Spartan, `RCG_SPARTAN_ACCOUNT` optionally selects the Slurm project.
 
 ## 4. Run
 
 ```bash
 bash scripts/a100/revision.slurm --preview          # print the sbatch command
-bash scripts/a100/revision.slurm                    # 2 x A100 (default)
+bash scripts/a100/revision.slurm                    # 1 x A100 (default)
 bash scripts/a100/revision.slurm --gpus 4           # 1, 2, 3 or 4 A100s
 bash scripts/a100/revision.slurm --time 2-00:00:00  # shorter walltime (default 7-00:00:00)
 bash scripts/a100/revision.slurm --status           # per-section progress + queue
 ```
 
-Only one `rcg_revision` job is queued at a time. Before running, the job checks what is
+Only one `dieuvh_phuc_codereview` job is queued at a time. Before running, the job checks what is
 already done on Hugging Face: it downloads any in-scope result missing here from the public
 dataset [PhucInAI/code-review-comment-generation](https://huggingface.co/datasets/PhucInAI/code-review-comment-generation).
 It never overwrites local files and skips checkpoints, resume state and weights
@@ -120,7 +121,7 @@ Everything is under `assets/logs/spartan/`:
 
 | File | Content |
 |---|---|
-| `rcg_revision-<jobid>.out` | every section's start/end banner (time, exit code, duration), its output, progress tables every 30 min |
+| `dieuvh_phuc_codereview-<jobid>.out` | every section's start/end banner (time, exit code, duration), its output, progress tables every 30 min |
 | `<jobid>/01-environment.log` | modules, interpreter, torch, allocated GPUs |
 | `<jobid>/02-hf-status.log` | HF download and the per-section done/missing report |
 | `<jobid>/03-inputs.log` | datasets, judge weights, model cache |

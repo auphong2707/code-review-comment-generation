@@ -72,14 +72,14 @@ reset() {
 calls() { [[ -f "$scratch/$1" ]] && wc -l < "$scratch/$1" || echo 0; }
 job() {     # run the file as the Slurm batch script of job 900 with $1 GPUs
     local rc=0 gpus="$1"; shift
-    (cd "$R"; env "$@" SLURM_JOB_ID=900 SLURM_JOB_NAME=rcg_revision SLURM_GPUS_ON_NODE="$gpus" SLURM_SUBMIT_DIR="$R" \
+    (cd "$R"; env "$@" SLURM_JOB_ID=900 SLURM_JOB_NAME=dieuvh_phuc_codereview SLURM_GPUS_ON_NODE="$gpus" SLURM_SUBMIT_DIR="$R" \
         CUDA_VISIBLE_DEVICES=0,1 SLURM_CPUS_PER_TASK=16 bash "$JOB") > "$scratch/out" 2>&1 || rc=$?
     echo "$rc"
 }
 
 bash -n "$JOB" || fail "syntax"
 
-# 1. Launcher: 1-4 A100s (default 2), CPUs and RAM per GPU, partition, walltime, account.
+# 1. Launcher: 1-4 A100s (default 1), CPUs and RAM per GPU, partition, walltime, account.
 reset
 for g in 1 2 4; do
     line=$(bash "$JOB" --gpus "$g" --preview 2>/dev/null)
@@ -87,8 +87,10 @@ for g in 1 2 4; do
         fail "preview for $g GPUs: $line"
 done
 line=$(bash "$JOB" --preview 2>/dev/null)
-[[ "$line" == *"--gres=gpu:2 "* && "$line" == *"--partition=gpu-a100 "* && "$line" == *"--time=7-00:00:00 "* &&
-   "$line" == *"--job-name=rcg_revision "* && "$line" == *"RCG_PYTHON=$B/python"* && "$line" == *" $JOB "* ]] || fail "default preview: $line"
+[[ "$line" == *"--gres=gpu:1 --cpus-per-task=8 --mem=32G "* && "$line" == *"--partition=gpu-a100 "* && "$line" == *"--time=7-00:00:00 "* &&
+   "$line" == *"--job-name=dieuvh_phuc_codereview "* && "$line" == *"RCG_PYTHON=$B/python"* && "$line" == *" $JOB "* ]] || fail "default preview: $line"
+line=$(env -u RCG_PYTHON CONDA_DEFAULT_ENV=dieuvh_phuc_codereview CONDA_PREFIX="$scratch" bash "$JOB" --preview 2>/dev/null)
+[[ "$line" == *"RCG_PYTHON=$B/python"* ]] || fail "active Conda interpreter: $line"
 [[ "$line" != *--account* ]] || fail "account without RCG_SPARTAN_ACCOUNT"
 RCG_SPARTAN_ACCOUNT=punim0001 bash "$JOB" --preview 2>/dev/null | grep -q -- '--account=punim0001' || fail "account flag"
 bash "$JOB" --gpus 3 --mem-gb 200 --time 2-12:00:00 --preview 2>/dev/null | grep -q -- '--mem=200G --time=2-12:00:00' || fail "overrides"
@@ -182,7 +184,7 @@ reset; echo 75 > "$scratch/pool-rc"
 [[ "$(tail -1 "$scratch/hf-order")" == after ]] || fail "final push ran before the continuation was queued"
 # 7c. scancel (TERM): the pool checkpoints (75) but nothing is resubmitted or pushed at the end.
 reset; touch "$scratch/pool-wait"
-(cd "$R"; exec env SLURM_JOB_ID=900 SLURM_JOB_NAME=rcg_revision SLURM_GPUS_ON_NODE=2 SLURM_SUBMIT_DIR="$R" \
+(cd "$R"; exec env SLURM_JOB_ID=900 SLURM_JOB_NAME=dieuvh_phuc_codereview SLURM_GPUS_ON_NODE=2 SLURM_SUBMIT_DIR="$R" \
     CUDA_VISIBLE_DEVICES=0,1 bash "$JOB") > "$scratch/out" 2>&1 & jpid=$!
 until [[ -e "$scratch/pool-ran" ]]; do sleep 0.1; done
 kill -TERM "$jpid"; rc=0; wait "$jpid" || rc=$?
@@ -202,7 +204,7 @@ reset; printf '0, NVIDIA A100-SXM4-80GB, 81920\n' > "$scratch/gpus"
 reset; printf '0, NVIDIA A100-PCIE-40GB, 40960\n1, NVIDIA A100-PCIE-40GB, 40960\n' > "$scratch/gpus"
 [[ $(job 2) == 2 ]] && grep -q 'Every GPU must be an A100 80GB' "$scratch/out" || fail "40GB GPU accepted"
 reset; [[ $(job 5) == 2 ]] || fail "5 GPUs accepted"
-reset; rc=0; (cd "$R"; SLURM_JOB_ID=900 SLURM_JOB_NAME=rcg_revision bash "$JOB" --gpus 2) > "$scratch/out" 2>&1 || rc=$?
+reset; rc=0; (cd "$R"; SLURM_JOB_ID=900 SLURM_JOB_NAME=dieuvh_phuc_codereview bash "$JOB" --gpus 2) > "$scratch/out" 2>&1 || rc=$?
 [[ "$rc" == 2 && $(calls sbatch-calls) == 0 ]] || fail "job with arguments"
 
 # 9. Login-node HF sync and status: own log, no GPU, no submission.
