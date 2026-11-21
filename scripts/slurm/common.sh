@@ -22,9 +22,11 @@ declare -A GEN_BS=([codet5]=32 [plbart]=32 [qwen25-0.5b]=64 [qwen25]=16 [qwen15]
 declare -A ICL_BS=([qwen25-0.5b]=64 [qwen25]=16 [qwen15]=8)
 JUDGE_BS=16
 if [[ "$A100_ATTENTION" == eager ]]; then
-    # Eager attention materializes attention scores and FP32 softmax for all beams.
-    # Halve the failed 0.5B batch of 8 and leave more room for the 7B models.
-    ICL_BS=([qwen25-0.5b]=4 [qwen25]=2 [qwen15]=2)
+    # Eager attention materializes batch x 3 beams x heads x 2048^2 FP32 scores at
+    # prefill: 42 GiB at the old 0.5B batch of 64 (the observed OOM), ~5 GiB at 8.
+    # Estimated peaks: 0.5B@16 ~30 GiB, Qwen2.5 7B@8 ~45 GiB, CodeQwen1.5 7B@4
+    # ~45 GiB (full multi-head KV cache), all under the 76 GiB admission gate.
+    ICL_BS=([qwen25-0.5b]=16 [qwen25]=8 [qwen15]=4)
     # Older PyTorch also makes the judges use eager attention. Batch 2 qualifies
     # two 4096-token rows and a single 8192-token row at the default token budget.
     JUDGE_BS=2
