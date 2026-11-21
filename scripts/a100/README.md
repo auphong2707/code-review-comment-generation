@@ -91,7 +91,12 @@ server with PyTorch 2.0.1, activate the existing environment and select eager at
 
 ```bash
 conda activate dieuvh_phuc_codereview
-export RCG_A100_ATTENTION=eager
+export RCG_A100_ATTENTION=eager RCG_DATASET_SERIAL=1
+# Eager runs cannot adopt the flash-attention results synced from HF into the default
+# roots (run identities differ), so keep them in separate eager roots on every submit.
+export RCG_RESULTS_ROOT="$PWD/assets/results/revision-a100-eager" \
+       RCG_JUDGE_ROOT="$PWD/assets/results/a100-eager-judges" \
+       RCG_PREFLIGHT_ROOT="$PWD/assets/results/a100-eager-preflight"
 ```
 
 On Spartan, `RCG_SPARTAN_ACCOUNT` optionally selects the Slurm project.
