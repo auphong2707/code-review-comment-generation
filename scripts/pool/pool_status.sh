@@ -4,7 +4,8 @@
 set -euo pipefail
 ROOT="${RCG_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 cd "$ROOT"
-STATE="${RCG_POOL_STATE:-${RCG_RESULTS_ROOT:-$ROOT/assets/results/revision-a100-native}/.pool}"
+ROOT_TAG=a100-native; [[ "${RCG_A100_ATTENTION:-sdpa}" != eager ]] || ROOT_TAG=a100-eager  # D-070
+STATE="${RCG_POOL_STATE:-${RCG_RESULTS_ROOT:-$ROOT/assets/results/revision-$ROOT_TAG}/.pool}"
 [[ -d "$STATE" ]] || { echo "No pool state yet at $STATE"; exit 0; }
 now=$(date +%s)
 bash scripts/pool/chunks.sh | awk -F '\t' -v state="$STATE" -v now="$now" '

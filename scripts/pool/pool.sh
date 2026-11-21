@@ -17,8 +17,9 @@ fi
 [[ -n "${SLURM_JOB_ID:-}" || "${RCG_POOL_ALLOW_LOCAL:-0}" == 1 ]] || {
     echo "Run the pool inside a Slurm job (scripts/a100/revision.slurm); DRY=1 previews" >&2; exit 2; }
 
-STATE="${RCG_POOL_STATE:-${RCG_RESULTS_ROOT:-$ROOT/assets/results/revision-a100-native}/.pool}"
-ADMISSIONS="${RCG_PREFLIGHT_ROOT:-$ROOT/assets/results/a100-native-preflight}/admissions"
+ROOT_TAG=a100-native; [[ "${RCG_A100_ATTENTION:-sdpa}" != eager ]] || ROOT_TAG=a100-eager  # D-070
+STATE="${RCG_POOL_STATE:-${RCG_RESULTS_ROOT:-$ROOT/assets/results/revision-$ROOT_TAG}/.pool}"
+ADMISSIONS="${RCG_PREFLIGHT_ROOT:-$ROOT/assets/results/$ROOT_TAG-preflight}/admissions"
 JOB="${SLURM_JOB_ID:-local-$$}"
 LOGS="${RCG_POOL_LOG_ROOT:-$ROOT/assets/logs/a100/pool}/${JOB%%.*}"
 BUDGET="${RCG_POOL_BUDGET_GIB:-70}"          # of 80 GiB; admission policy caps a task at 76

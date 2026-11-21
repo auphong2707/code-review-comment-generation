@@ -59,6 +59,8 @@ SELF="$ROOT/scripts/a100/revision.slurm"
 if [[ "${RCG_A100_ATTENTION:-sdpa}" == eager ]]; then ROOT_TAG=a100-eager; else ROOT_TAG=a100-native; fi
 RESULTS="${RCG_RESULTS_ROOT:-$ROOT/assets/results/revision-$ROOT_TAG}"
 JUDGES="${RCG_JUDGE_ROOT:-$ROOT/assets/results/$ROOT_TAG-judges}"
+export RCG_RESULTS_ROOT="$RESULTS" RCG_JUDGE_ROOT="$JUDGES" \
+       RCG_PREFLIGHT_ROOT="${RCG_PREFLIGHT_ROOT:-$ROOT/assets/results/$ROOT_TAG-preflight}"
 STATE="${RCG_POOL_STATE:-$RESULTS/.pool}"
 LOG_ROOT="${RCG_SPARTAN_LOG_ROOT:-$ROOT/assets/logs/spartan}"   # this file's .out and section logs
 TASK_LOGS="${RCG_LOG_ROOT:-$ROOT/assets/logs/a100}"           # task and pool logs (common.sh, pool.sh)
