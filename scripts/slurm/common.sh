@@ -23,8 +23,8 @@ declare -A ICL_BS=([qwen25-0.5b]=64 [qwen25]=16 [qwen15]=8)
 JUDGE_BS=16
 if [[ "$A100_ATTENTION" == eager ]]; then
     # Eager attention materializes attention scores and FP32 softmax for all beams.
-    # The 2048-token Qwen2.5-0.5B pilot still ran out of memory at batch 8.
-    ICL_BS=([qwen25-0.5b]=1 [qwen25]=1 [qwen15]=1)
+    # Halve the failed 0.5B batch of 8 and leave more room for the 7B models.
+    ICL_BS=([qwen25-0.5b]=4 [qwen25]=2 [qwen15]=2)
     # Older PyTorch also makes the judges use eager attention. Batch 2 qualifies
     # two 4096-token rows and a single 8192-token row at the default token budget.
     JUDGE_BS=2

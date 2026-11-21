@@ -24,10 +24,10 @@ and completion checks. Use separate results, admissions, and judge roots when
 switching attention backends so existing results keep their original provenance.
 The shared campaign defaults to SDPA. Qualify the selected backend on the A100
 before starting the campaign.
-Eager ICL processes one row per generation call in both the full-length pilots
-and the campaign. Both judges use batch 2
-with eager, qualifying two 4,096-token rows or a single row up to 8,192 tokens
-at the default token limit. The eager pool defaults to one active task per GPU.
+Eager ICL uses batch 4 for Qwen2.5-0.5B and batch 2 for each 7B model in both
+the full-length pilots and the campaign. Both judges use batch 2 with eager,
+qualifying two 4,096-token rows or a single row up to 8,192 tokens at the
+default token limit. The eager pool defaults to one active task per GPU.
 
 ```bash
 export RCG_A100_ATTENTION=eager
