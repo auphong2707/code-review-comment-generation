@@ -53,12 +53,15 @@ if [[ "${RCG_PROBES:-1}" == 1 ]]; then
     for dataset in trans_review acra_by_ls_pt; do
         subset=(); [[ "$dataset" != acra_by_ls_pt ]] || subset=(--sample-index-file "$CR_SUBSET")
         for model in qwen25-0.5b qwen25 qwen15; do
+            batch_size="${ICL_BS[$model]}"
+            smoke_samples="$batch_size"
+            (( smoke_samples >= 2 )) || smoke_samples=2
             run_step "smoke_icl_${dataset}_${model}" "$PYTHON" -m src.icl_inference \
                 --model_name "$model" --dataset "$dataset" --prompt-version v2 \
-                --memory-profile a100 --batch-size "${ICL_BS[$model]}" --max-prompt-tokens 2048 \
+                --memory-profile a100 --batch-size "$batch_size" --max-prompt-tokens 2048 \
                 --attn-implementation "$A100_ATTENTION" --num_examples 3 --selection_method bm25 "${subset[@]}" \
-                --max_samples "${ICL_BS[$model]}" \
-                --results_dir "$PREFLIGHT_ROOT/icl-smoke/$A100_ATTENTION/bs${ICL_BS[$model]}/$dataset" --skip-if-complete
+                --max_samples "$smoke_samples" \
+                --results_dir "$PREFLIGHT_ROOT/icl-smoke/$A100_ATTENTION/bs$batch_size/$dataset" --skip-if-complete
         done
     done
     run_step smoke_judge_subset test -r paper/generated/cr_judge_subset.json
