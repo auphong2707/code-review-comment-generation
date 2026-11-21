@@ -55,8 +55,10 @@ elif [[ -n "${SLURM_JOB_ID:-}" && "${SLURM_JOB_NAME:-}" == "$JOB_NAME" ]]; then 
 else ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"; fi
 cd "$ROOT" 2>/dev/null && [[ -f src/train.py ]] || { echo "Not the repository root: $ROOT (set RCG_ROOT)" >&2; exit 2; }
 SELF="$ROOT/scripts/a100/revision.slurm"
-RESULTS="${RCG_RESULTS_ROOT:-$ROOT/assets/results/revision-a100-native}"
-JUDGES="${RCG_JUDGE_ROOT:-$ROOT/assets/results/a100-native-judges}"
+# Eager runs cannot adopt the flash-attention results synced into the native roots (D-070).
+if [[ "${RCG_A100_ATTENTION:-sdpa}" == eager ]]; then ROOT_TAG=a100-eager; else ROOT_TAG=a100-native; fi
+RESULTS="${RCG_RESULTS_ROOT:-$ROOT/assets/results/revision-$ROOT_TAG}"
+JUDGES="${RCG_JUDGE_ROOT:-$ROOT/assets/results/$ROOT_TAG-judges}"
 STATE="${RCG_POOL_STATE:-$RESULTS/.pool}"
 LOG_ROOT="${RCG_SPARTAN_LOG_ROOT:-$ROOT/assets/logs/spartan}"   # this file's .out and section logs
 TASK_LOGS="${RCG_LOG_ROOT:-$ROOT/assets/logs/a100}"           # task and pool logs (common.sh, pool.sh)

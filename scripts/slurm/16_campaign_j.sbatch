@@ -15,7 +15,7 @@ RCG_PHASE=16
 source "${RCG_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}/scripts/slurm/common.sh"
 RUN_REVISION="${RUN_REVISION:-1}"; RUN_LEGACY="${RUN_LEGACY:-1}"
 RUN_QWEN="${RUN_QWEN:-1}"; RUN_LLAMA="${RUN_LLAMA:-1}"
-JUDGE_ROOT="${RCG_JUDGE_ROOT:-$ROOT_DIR/assets/results/a100-native-judges}"
+JUDGE_ROOT="${RCG_JUDGE_ROOT:-$ROOT_DIR/assets/results/$ROOT_TAG-judges}"
 JOBS_FILE="$JUDGE_ROOT/jobs_revision.json"
 SUBSET=paper/generated/cr_judge_subset.json
 TOKEN_LIMIT="${JUDGE_MAX_INPUT_TOKENS:-4096}"

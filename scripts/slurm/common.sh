@@ -12,8 +12,10 @@ case "$A100_ATTENTION" in
     sdpa|eager) ;;
     *) echo "RCG_A100_ATTENTION must be sdpa or eager" >&2; exit 2 ;;
 esac
-REVISION_ROOT="${RCG_RESULTS_ROOT:-$ROOT_DIR/assets/results/revision-a100-native}"
-PREFLIGHT_ROOT="${RCG_PREFLIGHT_ROOT:-$ROOT_DIR/assets/results/a100-native-preflight}"
+# Eager runs cannot adopt the flash-attention results synced into the native roots (D-070).
+if [[ "$A100_ATTENTION" == eager ]]; then ROOT_TAG=a100-eager; else ROOT_TAG=a100-native; fi
+REVISION_ROOT="${RCG_RESULTS_ROOT:-$ROOT_DIR/assets/results/revision-$ROOT_TAG}"
+PREFLIGHT_ROOT="${RCG_PREFLIGHT_ROOT:-$ROOT_DIR/assets/results/$ROOT_TAG-preflight}"
 # A100 profile generation batches: training validation/test generation (GEN_BS), ICL
 # (ICL_BS, 2,048-token prompts) and judges (JUDGE_BS rows per call) must pass
 # matching pilots. Smaller for CodeQwen1.5 (full multi-head KV cache). A run's
