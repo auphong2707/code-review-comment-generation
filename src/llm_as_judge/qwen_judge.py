@@ -125,7 +125,9 @@ class QwenJudge:
 
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
+        from src.utils.torch_compat import patch_bf16_cuda_triu
 
+        patch_bf16_cuda_triu()  # Llama judge mask on PyTorch 2.0.1; no-op on >= 2.1
         self.tokenizer = AutoTokenizer.from_pretrained(
             self.config.model_path,
             trust_remote_code=True,
