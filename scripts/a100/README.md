@@ -5,7 +5,7 @@ runs **Slurm**. The whole campaign is one job file,
 [`revision.slurm`](revision.slurm). The launcher uses the cluster's default partition.
 Spartan's public `gpu-a100` partition has 4 × A100 80GB, 32 cores and ~495 GB RAM
 per node, a 7-day maximum walltime, and no QoS requirement. A job uses
-1–4 GPUs of one node (default 1), 8 cores per GPU and 32 GB host RAM per GPU (`--mem-gb`
+1–4 GPUs of one node (default 2; `--gpus 1` or `RCG_A100_GPUS=1` for one), 8 cores per GPU and 32 GB host RAM per GPU (`--mem-gb`
 overrides). Past 2-GPU pools peaked at 14–17 GB.
 
 ## 1. Access
@@ -105,8 +105,8 @@ On Spartan, `RCG_SPARTAN_ACCOUNT` optionally selects the Slurm project.
 
 ```bash
 bash scripts/a100/revision.slurm --preview          # print the sbatch command
-bash scripts/a100/revision.slurm                    # 1 x A100 (default)
-bash scripts/a100/revision.slurm --gpus 4           # 1, 2, 3 or 4 A100s
+bash scripts/a100/revision.slurm                    # 2 x A100 (default)
+bash scripts/a100/revision.slurm --gpus 1           # 1, 2, 3 or 4 A100s (or RCG_A100_GPUS=1)
 bash scripts/a100/revision.slurm --time 2-00:00:00  # shorter walltime (default 7-00:00:00)
 bash scripts/a100/revision.slurm --status           # per-section progress + queue
 ```

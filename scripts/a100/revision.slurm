@@ -3,13 +3,13 @@
 # Revision campaign on Spartan HPC (University of Melbourne, Slurm): the single job file.
 # Setup (environment, inputs, .env): scripts/a100/README.md. From the repository root:
 #
-#   bash scripts/a100/revision.slurm                     submit with 1 x A100 80GB (default)
-#   bash scripts/a100/revision.slurm --gpus 1|2|3|4      submit with that many A100s
+#   bash scripts/a100/revision.slurm                     submit with 2 x A100 80GB (default)
+#   bash scripts/a100/revision.slurm --gpus 1|2|3|4      submit with that many A100s (or RCG_A100_GPUS=N)
 #        [--mem-gb N] [--time D-HH:MM:SS] [--preview]       host RAM (default 32 GB/GPU), walltime
 #                                                           (default 7-00:00:00); --preview prints only
 #   bash scripts/a100/revision.slurm --hf-sync-only      section 2 on the login node (no GPU)
 #   bash scripts/a100/revision.slurm --status            per-section progress (read-only)
-#   sbatch scripts/a100/revision.slurm                   also works (1 GPU; the output
+#   sbatch scripts/a100/revision.slurm                   also works (2 GPUs; the output
 #                                                           directory assets/logs/spartan must exist)
 #
 # Activate dieuvh_phuc_codereview or set RCG_PYTHON to an absolute interpreter path. Optional:
@@ -35,9 +35,9 @@
 #SBATCH --job-name=dieuvh_phuc_codereview
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --gres=gpu:1
-#SBATCH --cpus-per-task=8
-#SBATCH --mem=32G
+#SBATCH --gres=gpu:2
+#SBATCH --cpus-per-task=16
+#SBATCH --mem=64G
 #SBATCH --time=7-00:00:00
 #SBATCH --output=assets/logs/spartan/%x-%j.out
 set -uo pipefail
@@ -374,7 +374,7 @@ if [[ -n "${SLURM_JOB_ID:-}" && "${SLURM_JOB_NAME:-}" == "$JOB_NAME" ]]; then
     (( $# == 0 )) || { echo "The job takes no arguments; use the launcher options when submitting" >&2; exit 2; }
     run_job
 fi
-mode=submit GPUS=1 MEM_GB="" WALLTIME=7-00:00:00
+mode=submit GPUS="${RCG_A100_GPUS:-2}" MEM_GB="" WALLTIME=7-00:00:00
 while (( $# )); do
     case "$1" in
         --gpus) [[ $# -ge 2 ]] || usage; GPUS="$2"; shift 2 ;;

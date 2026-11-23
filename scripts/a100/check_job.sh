@@ -95,7 +95,7 @@ job() {     # run the file as the Slurm batch script of job 900 with $1 GPUs
 
 bash -n "$JOB" || fail "syntax"
 
-# 1. Launcher: 1-4 A100s (default 1), CPUs and RAM per GPU, partition, walltime, account.
+# 1. Launcher: 1-4 A100s (default 2), CPUs and RAM per GPU, partition, walltime, account.
 reset
 for g in 1 2 4; do
     line=$(bash "$JOB" --gpus "$g" --preview 2>/dev/null)
@@ -103,11 +103,12 @@ for g in 1 2 4; do
         fail "preview for $g GPUs: $line"
 done
 line=$(bash "$JOB" --preview 2>/dev/null)
-[[ "$line" == *"--gres=gpu:1 --cpus-per-task=8 --mem=32G "* && "$line" != *--partition=* && "$line" == *"--time=7-00:00:00 "* &&
+[[ "$line" == *"--gres=gpu:2 --cpus-per-task=16 --mem=64G "* && "$line" != *--partition=* && "$line" == *"--time=7-00:00:00 "* &&
    "$line" == *"--job-name=dieuvh_phuc_codereview "* && "$line" == *"RCG_PYTHON=$B/python"* && "$line" == *" $JOB "* ]] || fail "default preview: $line"
 line=$(env -u RCG_PYTHON CONDA_DEFAULT_ENV=dieuvh_phuc_codereview CONDA_PREFIX="$scratch" bash "$JOB" --preview 2>/dev/null)
 [[ "$line" == *"RCG_PYTHON=$B/python"* ]] || fail "active Conda interpreter: $line"
 [[ "$line" != *--account* ]] || fail "account without RCG_SPARTAN_ACCOUNT"
+RCG_A100_GPUS=1 bash "$JOB" --preview 2>/dev/null | grep -q -- '--gres=gpu:1 --cpus-per-task=8 --mem=32G ' || fail "RCG_A100_GPUS=1"
 RCG_SPARTAN_ACCOUNT=punim0001 bash "$JOB" --preview 2>/dev/null | grep -q -- '--account=punim0001' || fail "account flag"
 RCG_SPARTAN_PARTITION=site-gpu bash "$JOB" --preview 2>/dev/null | grep -q -- '--partition=site-gpu' || fail "partition override"
 if grep -q '^#SBATCH .*--partition' "$JOB"; then fail "direct sbatch sets a partition"; fi
