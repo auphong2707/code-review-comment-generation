@@ -157,8 +157,10 @@ sec_environment() {
     fi
     [[ "${RCG_PYTHON:-}" == /* && -x "$RCG_PYTHON" ]] || { echo "$PYTHON_SETUP_HINT" >&2; return 2; }
     export PATH="$(dirname "$RCG_PYTHON"):$PATH"
-    # Dataset worker managers need a short path for their Unix-domain sockets.
-    export TMPDIR=/tmp
+    # Dataset worker managers need a short path for their Unix-domain sockets. Some
+    # clusters make /tmp unwritable on compute nodes (root 755): use a job directory in
+    # /dev/shm there (removed at exit).
+    pick_tmpdir || { echo "No writable short temporary directory (tried ${RCG_TMPDIR:-} /tmp /dev/shm)" >&2; return 2; }
     export RCG_ROOT="$ROOT" RCG_TARGET_GPU="${RCG_TARGET_GPU:-a100_80gb}" WANDB_MODE="${WANDB_MODE:-offline}"
     export WANDB__SERVICE_WAIT="${WANDB__SERVICE_WAIT:-300}"     # 30 s default failed task 35 (2026-10-29)
     export RCG_POOL_LOG_ROOT="${RCG_POOL_LOG_ROOT:-$TASK_LOGS/pool}"
@@ -353,7 +355,19 @@ sec_summary() {
     esac
 }
 
+writable_dir() { local f; f=$(TMPDIR="$1" mktemp 2>/dev/null) && rm -f "$f"; }
+pick_tmpdir() {
+    local d
+    for d in ${RCG_TMPDIR:+"$RCG_TMPDIR"} /tmp; do
+        writable_dir "$d" && { export TMPDIR="$d"; return 0; }
+    done
+    d="/dev/shm/rcg-${SLURM_JOB_ID:-$$}"
+    mkdir -p -m 700 "$d" 2>/dev/null && writable_dir "$d" || return 1
+    JOB_TMP="$d"; export TMPDIR="$d"
+}
+JOB_TMP=""
 run_job() {
+    trap '[[ -z "$JOB_TMP" ]] || rm -rf "$JOB_TMP"' EXIT
     LOGDIR="$LOG_ROOT/$SLURM_JOB_ID"
     mkdir -p "$LOGDIR"
     echo "$JOB_NAME job $SLURM_JOB_ID started $(stamp); section logs in $LOGDIR"

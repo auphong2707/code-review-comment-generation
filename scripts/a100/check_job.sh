@@ -156,6 +156,8 @@ grep -qE '^judge llama-legacy +scored files: 0' "$scratch/out" || fail "judge st
 grep -q 'OK judge weights' "$LOGS/900/03-inputs.log" || fail "inputs"
 grep -q "fake pool on 0,1" "$LOGS/900/04-campaign-pool.log" && grep -q "logs=$R/assets/logs/a100/pool" "$LOGS/900/04-campaign-pool.log" || fail "pool env"
 grep -q ' tmp=/tmp$' "$LOGS/900/04-campaign-pool.log" || fail "pool temp directory"
+reset; mkdir -p "$scratch/t"
+[[ $(job 2 HF_VENV= RCG_TMPDIR="$scratch/t") == 0 ]] && grep -q " tmp=$scratch/t$" "$LOGS/900/04-campaign-pool.log" || fail "RCG_TMPDIR"
 grep -q -- '-- progress ' "$scratch/out" && grep -qE '^group +done +total' "$scratch/out" || fail "progress table"
 grep -q 'pool exit 0' "$scratch/out" && grep -q 'Campaign complete.' "$scratch/out" || fail "summary"
 (( $(calls hf-calls) >= 2 )) || fail "expected a push during the campaign and one at the end ($(calls hf-calls))"

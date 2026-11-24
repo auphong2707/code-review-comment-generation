@@ -136,7 +136,9 @@ RCG_HF_SYNC=0 bash scripts/a100/revision.slurm
 ## 5. Logs
 
 The job uses `/tmp` on the compute node for temporary files so dataset workers
-can create Unix sockets within the system path limit.
+can create Unix sockets within the system path limit. Where `/tmp` is not writable
+(on the CUDA 11.7 server it is `root 755`), it uses `/dev/shm/rcg-<jobid>`, which is
+removed at exit. `RCG_TMPDIR` selects another short directory.
 If tokenization still fails with `AF_UNIX path too long`, retry the failed task
 with `RCG_DATASET_SERIAL=1` set in the launcher environment. This runs dataset
 tokenization in a single process.
