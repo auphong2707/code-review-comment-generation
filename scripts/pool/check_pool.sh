@@ -289,10 +289,35 @@ rc=$(RCG_POOL_SECONDS=3 run_pool)
     fail "early-signal task: rc $rc"
 grep -q 'incomplete 1 (exit 138' "$scratch/pool.out" || fail "early-signal exit not recorded as incomplete"
 
+# 11. Static partition (scripts/colab/partition.sh): a host runs only its own tasks,
+#     seeded prerequisites count as done, and work owned by other hosts is not "left".
+reset
+bash scripts/colab/partition.sh apply 1 kha-1 "$scratch/state" > /dev/null
+[[ $(run_pool) == 0 ]] || fail "partition kha-1 exit"
+want=$(bash scripts/colab/partition.sh list 1 kha-1 | sort -n | tr '\n' ' ')
+got=$(awk '$1 == "start" {print $2}' "$EVENTS" | sort -nu | tr '\n' ' ')
+[[ "$got" == "$want" ]] || fail "partition ran '$got', expected '$want'"
+grep -q "partition is complete" "$scratch/pool.out" || fail "partition completion not reported"
+# A task whose prerequisite runs on another host waits (exit 0, not 75), then runs once the
+# merged done marker appears and the markers are removed.
+reset
+mkdir -p "$scratch/state/done" "$scratch/state/external"
+for id in $(cut -f1 "$scratch/deps"); do [[ "$id" =~ ^10[4-7]$ ]] || touch "$scratch/state/done/$id"; done
+touch "$scratch/state/external/105"
+[[ $(run_pool) == 0 ]] || fail "external prerequisite: expected exit 0"
+grep -q '^start 105 ' "$EVENTS" && fail "external task 105 launched"
+grep -q '^start 107 ' "$EVENTS" && fail "107 started before its external prerequisite"
+grep -q '^start 104 ' "$EVENTS" && grep -q '^start 106 ' "$EVENTS" || fail "own sweeps not run"
+touch "$scratch/state/done/105"; bash scripts/colab/partition.sh unmark "$scratch/state" > /dev/null
+[[ $(run_pool) == 0 ]] && grep -q '^start 107 ' "$EVENTS" || fail "107 not run after merge"
+RCG_POOL_STATE="$scratch/state" bash scripts/pool/pool_status.sh > "$scratch/status.out"
+grep -qE '^group .* external$' "$scratch/status.out" || fail "status lacks external column"
+bash scripts/colab/partition.sh check > /dev/null || fail "partition table check"
+
 # 10. Status summary is read-only and reports progress and failures.
 reset; mkdir -p "$scratch/state/done" "$scratch/state/failed"; touch "$scratch/state/done/1" "$scratch/state/done/2"
 echo "9.fake 3 /x/log" > "$scratch/state/failed/3"
 RCG_POOL_STATE="$scratch/state" bash scripts/pool/pool_status.sh > "$scratch/status.out"
 grep -qE '^00_07_infrastructure +1 +1 ' "$scratch/status.out" && grep -q 'FAILED 3 .* exit 3 log /x/log' "$scratch/status.out" || fail "status output"
 
-printf 'PASS: pool order/caps/packing, stop->resume, failure isolation, OOM retry, foreign GPU memory, Slurm deadline/GPUs/leases, tree kill, status\n'
+printf 'PASS: pool order/caps/packing, stop->resume, failure isolation, OOM retry, foreign GPU memory, Slurm deadline/GPUs/leases, tree kill, status, partitions\n'

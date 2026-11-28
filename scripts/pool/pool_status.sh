@@ -17,12 +17,13 @@ bash scripts/pool/chunks.sh | awk -F '\t' -v state="$STATE" -v now="$now" '
         if (exists(state "/done/" $1)) done[group]++
         else if (exists(state "/failed/" $1)) { failed[group]++; bad[$1] = $4 }
         else if (exists(state "/lease/" $1)) { running[group]++; run[$1] = $4 }
+        else if (exists(state "/external/" $1)) external[group]++
     }
     END {
-        printf "%-28s %6s %6s %7s %6s\n", "group", "done", "total", "running", "failed"
+        printf "%-28s %6s %6s %7s %6s %8s\n", "group", "done", "total", "running", "failed", "external"
         n = 0; for (g in total) keys[++n] = g
         for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) if (order[keys[j]] < order[keys[i]]) { t = keys[i]; keys[i] = keys[j]; keys[j] = t }
-        for (i = 1; i <= n; i++) { g = keys[i]; printf "%-28s %6d %6d %7d %6d\n", g, done[g], total[g], running[g], failed[g] }
+        for (i = 1; i <= n; i++) { g = keys[i]; printf "%-28s %6d %6d %7d %6d %8d\n", g, done[g], total[g], running[g], failed[g], external[g] }
         for (id in run) {
             owner = ""; f = state "/lease/" id "/owner"; getline owner < f; close(f)
             split(owner, o, " "); cmd = "stat -c %Y \"" state "/lease/" id "\""; cmd | getline since; close(cmd)

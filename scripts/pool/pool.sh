@@ -33,7 +33,7 @@ MARGIN="${RCG_POOL_MARGIN:-1800}"            # stop launching/checkpoint this lo
 GRACE="${RCG_POOL_GRACE:-1200}"              # wait this long for tasks to commit checkpoints
 TASK_CMD="${RCG_POOL_TASK_CMD:-bash scripts/pool/run_chunk.sh --body}"
 SQUEUE="${RCG_SQUEUE:-squeue}" SACCT="${RCG_SACCT:-sacct}"
-mkdir -p "$STATE"/{done,failed,lease,exclusive,defer} "$LOGS"
+mkdir -p "$STATE"/{done,failed,lease,exclusive,defer,external} "$LOGS"
 log() { printf '%s pool %s: %s\n' "$(date '+%F %T')" "${JOB%%.*}" "$*"; }
 
 # ---- task table -----------------------------------------------------------
@@ -191,6 +191,11 @@ foreign_leases() {
 
 # ---- scheduling ----------------------------------------------------------------
 declare -A PID_OF=() GPU_OF=() COST_OF=() ATTEMPT_LOG=() BLOCKED=() INCOMPLETE=() RESERVED=() PARKED=() FOREIGN_AT=()
+# Static partition across hosts (scripts/colab/partition.sh): $STATE/external/<id> means
+# another host runs that task. It is never launched here and never counts as work left;
+# its dependents wait (EXT_WAIT) until a real done/<id> marker appears after a merge.
+declare -A EXT_WAIT=()
+external() { [[ -e "$STATE/external/$1" && ! -e "$STATE/done/$1" ]]; }
 STOP=0
 STOPPING=0     # set once shutdown starts: a killed task is incomplete, not failed
 trap 'STOP=1' USR1 TERM INT
@@ -284,10 +289,13 @@ kill_tree() {   # collect first: killing a parent reparents its children
     kill -"$sig" "${pids[@]}" 2>/dev/null || true
 }
 mark_blocked() {
-    local id; BLOCKED=()
+    local id d list; BLOCKED=(); EXT_WAIT=()
     for id in "${IDS[@]}"; do
         [[ -e "$STATE/done/$id" || -e "$STATE/failed/$id" ]] && continue
         blocked "$id" && BLOCKED["$id"]=1
+        external "$id" && { EXT_WAIT["$id"]=1; continue; }
+        IFS=, read -ra list <<< "${DEPS[$id]}"    # deps have lower IDs: one pass is transitive
+        for d in "${list[@]}"; do [[ -n "$d" && -n "${EXT_WAIT[$d]:-}" ]] && { EXT_WAIT["$id"]=1; break; }; done
     done
 }
 
@@ -308,14 +316,15 @@ while true; do
     # Drop a hold whose task can no longer start here (finished, failed, blocked, leased),
     # or that another job's memory now keeps from ever fitting on the held GPU.
     if [[ -n "$HOLD_ID" ]] && [[ -e "$STATE/done/$HOLD_ID" || -e "$STATE/failed/$HOLD_ID" ||
-            -n "${BLOCKED[$HOLD_ID]:-}" || -n "${PARKED[$HOLD_ID]:-}" || -d "$STATE/lease/$HOLD_ID" ]] ||
+            -n "${BLOCKED[$HOLD_ID]:-}" || -n "${PARKED[$HOLD_ID]:-}" || -n "${EXT_WAIT[$HOLD_ID]:-}" ||
+            -d "$STATE/lease/$HOLD_ID" ]] ||
             { [[ -n "$HOLD_ID" ]] && (( HOLD_COST > GPU_CAP[$HOLD_GPU] )); }; then
         HOLD_ID=""; HOLD_GPU=""
     fi
     pending=0 ready_waiting=0 unfit_waiting=0
     for id in "${IDS[@]}"; do
         [[ -e "$STATE/done/$id" || -e "$STATE/failed/$id" || -n "${PID_OF[$id]:-}" ]] && continue
-        [[ -n "${BLOCKED[$id]:-}" || -n "${PARKED[$id]:-}" ]] && continue
+        [[ -n "${BLOCKED[$id]:-}" || -n "${PARKED[$id]:-}" || -n "${EXT_WAIT[$id]:-}" ]] && continue
         pending=$((pending + 1))
         [[ -d "$STATE/lease/$id" ]] && continue
         deps_done "$id" || continue
@@ -383,13 +392,16 @@ fi
 
 mark_blocked
 done_n=$(find "$STATE/done" -type f | wc -l); failed_n=$(find "$STATE/failed" -type f | wc -l)
-log "summary: ${done_n}/${#IDS[@]} done, ${failed_n} failed, ${#BLOCKED[@]} blocked"
+log "summary: ${done_n}/${#IDS[@]} done, ${failed_n} failed, ${#BLOCKED[@]} blocked, ${#EXT_WAIT[@]} external or waiting on another host"
 # last_exit records the verdict: 0 complete, 75 continue, 1 left to the user.
 leave() { printf '%s %s %s\n' "$1" "$JOB" "$(date +%s)" > "$STATE/last_exit"; exit "$1"; }
 (( done_n == ${#IDS[@]} )) && leave 0
 for id in "${IDS[@]}"; do      # runnable work left for a later pool?
-    [[ -e "$STATE/done/$id" || -e "$STATE/failed/$id" || -n "${BLOCKED[$id]:-}" ]] && continue
+    [[ -e "$STATE/done/$id" || -e "$STATE/failed/$id" || -n "${BLOCKED[$id]:-}" || -n "${EXT_WAIT[$id]:-}" ]] && continue
     leave 75
 done
+(( ${#EXT_WAIT[@]} == 0 || $(find "$STATE/failed" -type f | wc -l) > 0 || ${#BLOCKED[@]} > 0 )) || {
+    log "this host's partition is complete; ${#EXT_WAIT[@]} task(s) belong to other hosts (merge, then remove $STATE/external/<id>)"
+    leave 0; }
 log "only failed or blocked tasks remain; fix them, remove $STATE/failed/<id>, then run scripts/a100/revision.slurm again"
 leave 1
