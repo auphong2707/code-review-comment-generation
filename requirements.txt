@@ -1,9 +1,7 @@
 # Local environment dependencies. Install the PyTorch wheels from README.md first.
-torch==2.0.1
-# PyTorch's extension loader imports pkg_resources, and Triton requires CMake and lit.
+torch==2.4.1
+# Python 3.12 ships without setuptools; DeepSpeed and PyTorch extensions import pkg_resources.
 setuptools==80.9.0
-cmake==3.31.6
-lit==18.1.8
 transformers==4.47.0
 tokenizers==0.21.4
 peft==0.14.0

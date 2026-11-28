@@ -1,14 +1,13 @@
 name: codereview
 channels:
-  - pytorch
-  - nvidia
   - conda-forge
   - nodefaults
 dependencies:
-  - python=3.11
+  - python=3.12
   - ipython
   - pip
-  - pytorch=2.0.1=*cuda11.7*
-  - pytorch-cuda=11.7
-  # Newer MKL releases lack a symbol required by this PyTorch build.
-  - mkl<2024.1
+  - pip:
+      - --extra-index-url https://download.pytorch.org/whl/cu118
+      - torch==2.4.1
+      - torchvision==0.19.1
+      - torchaudio==2.4.1

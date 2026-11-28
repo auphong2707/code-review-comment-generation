@@ -37,7 +37,7 @@ section and pushes new results back. Setup and usage: [scripts/a100/README.md](s
 ├── ICL_README.md                 # ICL-specific documentation
 ├── LLM_AS_JUDGE.md               # LLM-as-judge documentation
 ├── pyproject.toml                # Package + pytest configuration
-├── environment.yml               # Local Conda environment with CUDA 11.7
+├── environment.yml               # Local Conda environment with CUDA 11.8
 ├── requirements.txt              # Local Python dependencies
 ├── LICENSE                       # License file
 └── README.md                     # This file
@@ -79,7 +79,7 @@ The easiest way to run training is using the provided script (it dispatches to
 the unified entry point `python -m src.train`):
 
 ```bash
-# Use eager attention for Qwen training with the local CUDA 11.7 environment.
+# Use eager attention for Qwen training (matches the revision campaign's eager results).
 export TRAIN_EXTRA_ARGS="--attn-implementation eager"
 
 # SWEEP mode - Run hyperparameter sweep (experiments 0-4)
@@ -141,16 +141,16 @@ All model hyperparameters and training configurations are defined in `src/utils/
 ## Local installation with Conda
 
 The local environment targets Linux x86-64 with an NVIDIA GPU and a driver
-that supports CUDA 11.7. Use Conda for Python 3.11 and pip for the PyTorch
-CUDA 11.7 wheels. For Spartan HPC, follow the [Spartan setup guide](scripts/a100/README.md).
+that supports CUDA 11.8. Use Conda for Python 3.12 and pip for the PyTorch
+CUDA 11.8 wheels. For Spartan HPC, follow the [Spartan setup guide](scripts/a100/README.md).
 
-From the repository root, create `codereview` with Python 3.11 and IPython.
+From the repository root, create `codereview` with Python 3.12 and IPython.
 Then install the CUDA-enabled PyTorch build and the project dependencies.
 
 ```bash
-conda create -n codereview python=3.11 ipython pip --override-channels -c conda-forge
+conda create -n codereview python=3.12 ipython pip --override-channels -c conda-forge
 conda activate codereview
-pip install torch==2.0.1 torchvision==0.15.2 torchaudio==2.0.2
+pip install torch==2.4.1 torchvision==0.19.1 torchaudio==2.4.1 --index-url https://download.pytorch.org/whl/cu118
 DS_BUILD_OPS=0 python -m pip install -r requirements.txt
 ```
 
@@ -158,17 +158,17 @@ Run the entry points directly from the checkout. Verify the dependencies and GPU
 
 ```bash
 python -m pip check
-python -c 'import torch; assert torch.__version__.split("+", 1)[0] == "2.0.1"; assert torch.version.cuda == "11.7"; print(torch.cuda.get_device_name(0), torch.ones(1, device="cuda").item())'
+python -c 'import torch; assert torch.__version__.split("+", 1)[0] == "2.4.1"; assert torch.version.cuda == "11.8"; print(torch.cuda.get_device_name(0), torch.ones(1, device="cuda").item())'
 WANDB_MODE=offline python -m pytest
 ```
 
-Use `--attn-implementation eager` for local Qwen training and ICL, as in the
-examples above. The pinned Transformers release requires PyTorch 2.1.1 or newer
-for SDPA. For the A100 revision campaign on this same stack, use
-`RCG_A100_ATTENTION=eager` and run its hardware admission first.
+PyTorch 2.4.1 supports both `--attn-implementation sdpa` and `eager`. The
+examples above use `eager` to match the revision campaign's eager results root.
+The A100 server has its own stack; follow [its setup guide](scripts/a100/README.md)
+and use `RCG_A100_ATTENTION=eager` with its hardware admission first.
 Causal checkpoint re-evaluation requires a separate, compatible
 FlashAttention 2 installation. DeepSpeed workloads that compile CUDA extensions
-also need a matching CUDA 11.7 toolkit with `nvcc`.
+also need a matching CUDA 11.8 toolkit with `nvcc`.
 
 Set `WANDB_API_KEY` for online Weights & Biases logging and
 `HUGGINGFACE_TOKEN` for authenticated Hugging Face access.
