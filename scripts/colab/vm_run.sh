@@ -20,8 +20,8 @@ status running
 echo $$ > .colab/pid
 
 export HF_TOKEN="$(cat .hf_token)" HF_HUB_DISABLE_TELEMETRY=1
-# Colab hosts are H100 80GB (user decision, D-076): same capacity window and admission limit.
-export RCG_TARGET_GPU="${RCG_TARGET_GPU:-h100_80gb}"
+# Colab hosts are A100 80GB via `colab new --gpu A100 --high-mem` (D-077; H100 has no quota).
+export RCG_TARGET_GPU="${RCG_TARGET_GPU:-a100_80gb}"
 export RCG_ROOT="$ROOT" RCG_A100_ATTENTION=eager RCG_DATASET_SERIAL=1 WANDB_MODE=offline TMPDIR=/tmp
 export RCG_RESULTS_ROOT="$ROOT/assets/results/revision-a100-eager" RCG_JUDGE_ROOT="$ROOT/assets/results/a100-eager-judges"
 export RCG_PREFLIGHT_ROOT="$ROOT/assets/results/colab-$HOST-preflight"
