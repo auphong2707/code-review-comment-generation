@@ -21,9 +21,10 @@ from src.training.memory_profile import A100_ATTENTION_IMPLEMENTATIONS, DEFAULT_
 
 
 def hardware_policy():
-    """The A100 80 GB policy: GPU name, capacity window (GiB) and reserved-memory limit."""
+    """The 80 GB GPU policy: GPU name, capacity window (GiB) and reserved-memory limit.
+    h100_80gb serves the Colab hosts (D-076); the A100 server keeps the default."""
     target = os.environ.get("RCG_TARGET_GPU", "a100_80gb")
-    policies = {"a100_80gb": ("A100", 79, 81, 76)}
+    policies = {"a100_80gb": ("A100", 79, 81, 76), "h100_80gb": ("H100", 79, 81, 76)}
     if target not in policies:
         raise ValueError(f"Unsupported RCG_TARGET_GPU: {target}")
     return policies[target]

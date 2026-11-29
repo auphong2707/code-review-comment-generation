@@ -20,6 +20,8 @@ status running
 echo $$ > .colab/pid
 
 export HF_TOKEN="$(cat .hf_token)" HF_HUB_DISABLE_TELEMETRY=1
+# Colab hosts are H100 80GB (user decision, D-076): same capacity window and admission limit.
+export RCG_TARGET_GPU="${RCG_TARGET_GPU:-h100_80gb}"
 export RCG_ROOT="$ROOT" RCG_A100_ATTENTION=eager RCG_DATASET_SERIAL=1 WANDB_MODE=offline TMPDIR=/tmp
 export RCG_RESULTS_ROOT="$ROOT/assets/results/revision-a100-eager" RCG_JUDGE_ROOT="$ROOT/assets/results/a100-eager-judges"
 export RCG_PREFLIGHT_ROOT="$ROOT/assets/results/colab-$HOST-preflight"
@@ -54,7 +56,7 @@ then
     uv pip install --python "$VENV/bin/python" -q -r /tmp/rcg-requirements.txt || fail "requirements install failed" 2
 fi
 export RCG_PYTHON="$(command -v python3)"
-python3 -c 'from tools.a100_preflight import require_gpu; print("GPU:", require_gpu())' || fail "not an A100 80GB" 2
+python3 -c 'from tools.a100_preflight import require_gpu; print("GPU:", require_gpu())' || fail "GPU does not match RCG_TARGET_GPU=$RCG_TARGET_GPU" 2
 
 # ---- inputs and results from HF (only missing files; no weights or checkpoints) ----
 python3 scripts/colab/hf_sync.py pull --include "assets/data/Trans_Review/*" "assets/data/Code_Review/*" \

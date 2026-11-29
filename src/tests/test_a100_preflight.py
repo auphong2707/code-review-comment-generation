@@ -72,3 +72,23 @@ def test_allocated_gpu_policy_without_cuda(monkeypatch, name, capacity, count, a
     else:
         with pytest.raises(RuntimeError):
             require_gpu()
+
+
+@pytest.mark.parametrize("target,name,accepted", [
+    ("h100_80gb", "NVIDIA H100 80GB HBM3", True),
+    ("h100_80gb", "NVIDIA A100-SXM4-80GB", False),
+    ("a100_80gb", "NVIDIA H100 80GB HBM3", False),
+])
+def test_h100_target_policy(monkeypatch, target, name, accepted):
+    import sys
+    from types import SimpleNamespace
+    from tools.a100_preflight import require_gpu
+    monkeypatch.setenv("RCG_TARGET_GPU", target)
+    cuda = SimpleNamespace(is_available=lambda: True, device_count=lambda: 1,
+                           get_device_properties=lambda _: SimpleNamespace(name=name, total_memory=79.6 * 2**30))
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda))
+    if accepted:
+        assert require_gpu() == name
+    else:
+        with pytest.raises(RuntimeError):
+            require_gpu()
