@@ -22,7 +22,7 @@ export HF_HUB_DISABLE_TELEMETRY=1
 fetch() {
     local repo="$1" dest="$2"
     local status
-    status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 \
+    status=$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 30 \
         -H "Authorization: Bearer $HF_TOKEN" "https://huggingface.co/$repo/resolve/main/config.json")
     if [[ "$status" != 200 ]]; then
         echo "No access to $repo (HTTP $status). Request access at https://huggingface.co/$repo" >&2
