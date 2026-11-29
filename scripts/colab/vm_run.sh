@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# One Colab host's share of the revision pool (D-071/D-072). Started detached by the local
+# fleet watcher; safe to rerun after any failure or on a fresh VM (every step is idempotent).
+#   bash scripts/colab/vm_run.sh <host> <wave>        e.g. kha-1 1, phuc-1 1b
+# The repository must sit at the A100's absolute path: ICL identities and checkpoint
+# metadata store absolute paths, and the A100 adopts these artifacts on merge (D-074).
+# Steps: environment -> HF pull (inputs + results) -> partition -> admission probes -> pool,
+# pushing results to HF after every finished task and once at the end.
+# Status: .colab/status (state host wave rc time). Exit: pool code, 3 = wave not ready yet,
+# 4 = final HF push failed.
+set -uo pipefail
+HOST="${1:?host}" WAVE="${2:?wave}"
+ROOT=/data2/cmdir/home/giangnl/dieuvh/CodeReview/code-review-comment-generation
+cd "$ROOT" || exit 2
+mkdir -p .colab
+STATUS=.colab/status
+status() { printf '%s %s %s %s %s\n' "$1" "$HOST" "$WAVE" "${2:--}" "$(date +%s)" > "$STATUS.tmp" && mv "$STATUS.tmp" "$STATUS"; }
+log() { printf '%s colab %s/%s: %s\n' "$(date '+%F %T')" "$HOST" "$WAVE" "$*"; }
+status running
+echo $$ > .colab/pid
+
+export HF_TOKEN="$(cat .hf_token)" HF_HUB_DISABLE_TELEMETRY=1
+export RCG_ROOT="$ROOT" RCG_A100_ATTENTION=eager RCG_DATASET_SERIAL=1 WANDB_MODE=offline TMPDIR=/tmp
+export RCG_RESULTS_ROOT="$ROOT/assets/results/revision-a100-eager" RCG_JUDGE_ROOT="$ROOT/assets/results/a100-eager-judges"
+export RCG_PREFLIGHT_ROOT="$ROOT/assets/results/colab-$HOST-preflight"
+export RCG_LOG_ROOT="$ROOT/assets/logs/colab/$HOST" RCG_POOL_LOG_ROOT="$ROOT/assets/logs/colab/$HOST/pool"
+# common.sh refuses to run outside a scheduler job; the pool keys leases by this ID, so a
+# rerun on the same host releases its own stale leases. No squeue here: never reclaim others.
+export SLURM_JOB_ID="colab-$HOST" RCG_POOL_ALLOW_LOCAL=1 RCG_POOL_GPUS=0 RCG_POOL_SECONDS=$((30 * 86400))
+export RCG_SQUEUE=/bin/false RCG_SACCT=/bin/false
+STATE="$RCG_RESULTS_ROOT/.pool"
+REL_RESULTS=assets/results/revision-a100-eager REL_JUDGES=assets/results/a100-eager-judges
+PUSH=("$REL_RESULTS/*" "$REL_JUDGES/*" "assets/logs/colab/$HOST/*" "assets/results/colab-$HOST-preflight/admissions/*")
+fail() { log "$1"; status failed "$2"; exit "$2"; }
+mkdir -p "$RCG_LOG_ROOT"
+
+# ---- environment (torch 2.4.1 + requirements.txt pins, as the local codereview env, D-073) ----
+if ! python3 - <<'PY' 2>/dev/null
+import torch, transformers, peft, bitsandbytes, rank_bm25
+assert torch.__version__.startswith("2.4.1") and transformers.__version__ == "4.47.0" and peft.__version__ == "0.14.0"
+PY
+then
+    log "installing packages"
+    pip install -q torch==2.4.1 --index-url https://download.pytorch.org/whl/cu121 || fail "torch install failed" 2
+    grep -v -E '^(torch|deepspeed)==' requirements.txt > /tmp/rcg-requirements.txt
+    pip install -q -r /tmp/rcg-requirements.txt || fail "requirements install failed" 2
+fi
+export RCG_PYTHON="$(command -v python3)"
+python3 -c 'from tools.a100_preflight import require_gpu; print("GPU:", require_gpu())' || fail "not an A100 80GB" 2
+
+# ---- inputs and results from HF (only missing files; no weights or checkpoints) ----
+python3 scripts/colab/hf_sync.py pull --include "assets/data/Trans_Review/*" "assets/data/Code_Review/*" \
+    "assets/models/llm-as-judge/table-results/inputs/*" "$REL_RESULTS/*" "$REL_JUDGES/*" || fail "HF pull failed" 2
+needs_judges=0
+for id in $(bash scripts/colab/partition.sh list "$WAVE" "$HOST"); do
+    (( id >= 110 )) && needs_judges=1
+done
+if (( needs_judges )); then bash scripts/pool/fetch_judge_models.sh || fail "judge model download failed" 2; fi
+
+# ---- wave 1b: the official 14B run needs the complete sweep bracket here ----
+if [[ "$WAVE" == 1b ]] && ! python3 tools/select_sweep_lr.py --sweep-root "$RCG_RESULTS_ROOT/trans_review/sweeps" \
+        --stem qwen25_14b_qlora --quiet --require-complete >/dev/null 2>&1; then
+    log "sweep bracket incomplete here; waiting"; status waiting 3; exit 3
+fi
+
+# ---- partition; failed tasks get two more attempts across reruns ----
+bash scripts/colab/partition.sh apply "$WAVE" "$HOST" "$STATE" || fail "partition failed" 2
+mkdir -p .colab/attempts "$STATE/failed"
+for f in "$STATE"/failed/*; do
+    [[ -e "$f" ]] || continue
+    id=$(basename "$f"); n=$(( $(cat ".colab/attempts/$id" 2>/dev/null || echo 0) + 1 ))
+    if (( n <= 2 )); then echo "$n" > ".colab/attempts/$id"; mv "$f" "$STATE/failed-$id-retry$n"; log "retry $id ($n/2)"; fi
+done
+
+# ---- admission probes for this host's training/ICL configurations (own environment) ----
+# Batch sizes as in scripts/slurm/common.sh (eager): they are part of each admission.
+declare -A GEN_BS=([codet5]=32 [plbart]=32 [qwen25-0.5b]=64 [qwen25]=16 [qwen15]=8 [qwen25-14b]=16)
+declare -A ICL_BS=([qwen25-0.5b]=16 [qwen25]=8 [qwen15]=4)
+probes=()
+mine=" $(bash scripts/colab/partition.sh list "$WAVE" "$HOST" | tr '\n' ' ') "
+while IFS=$'\t' read -r id _ admission; do
+    [[ "$mine" == *" $id "* ]] || continue
+    case "$admission" in
+        train_*_trans_review)
+            a="${admission#train_}"; a="${a%_trans_review}"; model="${a%_*}"; method="${a##*_}"
+            label="probe_tr_${model}_${method}"; [[ "$model" != qwen25-14b ]] || label=probe_14b_qlora_trans_review
+            python3 tools/a100_preflight.py --model "$model" --method "$method" --dataset trans_review \
+                --gen-batch-size "${GEN_BS[$model]}" --attn-implementation eager --out-root "$RCG_PREFLIGHT_ROOT" \
+                --check >/dev/null 2>&1 || probes+=("$label") ;;
+        icl_*_2048)
+            model="${admission#icl_}"; model="${model%_2048}"
+            python3 tools/a100_inference_probe.py --kind icl --model "$model" --batch-size "${ICL_BS[$model]}" \
+                --attn-implementation eager --out-root "$RCG_PREFLIGHT_ROOT" --check >/dev/null 2>&1 ||
+                probes+=("probe_icl_$model") ;;
+    esac
+done < <(bash scripts/pool/pool_deps.sh)
+if (( ${#probes[@]} )); then
+    only=$(printf '%s\n' "${probes[@]}" | sort -u | paste -sd '|')
+    log "admission probes: $only"
+    ONLY="^($only)\$" bash scripts/slurm/00_07_infrastructure.sbatch
+    rc=$?; (( rc == 0 || rc == 75 )) || fail "admission probes failed ($rc)" 2
+fi
+
+# ---- pool, with an HF push after every finished task ----
+push() { python3 scripts/colab/hf_sync.py push --include "${PUSH[@]}"; }
+bash scripts/pool/pool.sh &
+POOL=$!
+last=$(ls "$STATE/done" | wc -l)
+while kill -0 "$POOL" 2>/dev/null; do
+    sleep 60
+    n=$(ls "$STATE/done" | wc -l)
+    if (( n != last )); then
+        log "done markers $last -> $n: pushing"
+        if push >> "$RCG_LOG_ROOT/hf-push.log" 2>&1; then last=$n; else log "push failed; retrying at the next check"; fi
+    fi
+done
+wait "$POOL"; pool_rc=$?
+log "pool exit $pool_rc; final push"
+push_rc=1
+for attempt in 1 2 3; do
+    push >> "$RCG_LOG_ROOT/hf-push.log" 2>&1 && { push_rc=0; break; }
+    sleep 120
+done
+(( push_rc == 0 )) || fail "final HF push failed" 4
+if (( pool_rc == 0 )); then status done 0; else status failed "$pool_rc"; fi
+exit "$pool_rc"

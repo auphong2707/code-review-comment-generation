@@ -277,6 +277,8 @@ hf_push() {
     # files) or any .env value (all files, binary wandb records included; weights skipped).
     local skip=(--exclude-dir='checkpoint-*' --exclude-dir=.pool --exclude-dir=test_progress
                 --exclude-dir='*.progress' --exclude-dir=.cache)
+    # Something on the node can remove a /dev/shm job directory mid-job (job 76516): recreate it.
+    [[ -z "${JOB_TMP:-}" ]] || mkdir -p "$JOB_TMP" 2>/dev/null || true
     local secrets; secrets=$(umask 077; mktemp) || return 4; secret_values > "$secrets"
     leaks=$( { grep -rIlE 'hf_[A-Za-z0-9]{30,}' "${dirs[@]}" "${skip[@]}" 2>/dev/null
                grep -rlF -f "$secrets" "${dirs[@]}" "${skip[@]}" --exclude='*.safetensors' --exclude='*.bin' \
