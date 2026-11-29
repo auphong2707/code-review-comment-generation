@@ -35,15 +35,23 @@ fail() { log "$1"; status failed "$2"; exit "$2"; }
 mkdir -p "$RCG_LOG_ROOT"
 
 # ---- environment (torch 2.4.1 + requirements.txt pins, as the local codereview env, D-073) ----
-if ! python3 - <<'PY' 2>/dev/null
+# Colab's system Python (3.13) has no torch 2.4.1 wheels: a Python 3.12 venv via uv.
+VENV=/content/rcg-venv
+export PATH="$VENV/bin:$PATH"
+if [[ ! -x "$VENV/bin/python" ]]; then
+    command -v uv >/dev/null || pip install -q uv || fail "uv install failed" 2
+    uv venv --python 3.12 "$VENV" || fail "Python 3.12 venv failed" 2
+fi
+if ! python3 - <<'CHECK' 2>/dev/null
 import torch, transformers, peft, bitsandbytes, rank_bm25
 assert torch.__version__.startswith("2.4.1") and transformers.__version__ == "4.47.0" and peft.__version__ == "0.14.0"
-PY
+CHECK
 then
-    log "installing packages"
-    pip install -q torch==2.4.1 --index-url https://download.pytorch.org/whl/cu121 || fail "torch install failed" 2
+    log "installing packages into $VENV"
+    uv pip install --python "$VENV/bin/python" -q torch==2.4.1 --index-url https://download.pytorch.org/whl/cu121 ||
+        fail "torch install failed" 2
     grep -v -E '^(torch|deepspeed)==' requirements.txt > /tmp/rcg-requirements.txt
-    pip install -q -r /tmp/rcg-requirements.txt || fail "requirements install failed" 2
+    uv pip install --python "$VENV/bin/python" -q -r /tmp/rcg-requirements.txt || fail "requirements install failed" 2
 fi
 export RCG_PYTHON="$(command -v python3)"
 python3 -c 'from tools.a100_preflight import require_gpu; print("GPU:", require_gpu())' || fail "not an A100 80GB" 2
