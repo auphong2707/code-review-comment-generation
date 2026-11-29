@@ -3,6 +3,8 @@
 
   hf_sync.py pull --include PAT [PAT ...]      download files matching PAT that are missing here
   hf_sync.py push --include PAT [PAT ...]      upload matching files (resumable upload_large_folder)
+  --allow-checkpoints                          also move checkpoint-* dirs (and, on pull, weights):
+                                               only for the 14B sweep bracket (D-075, user decision)
 
 Paths are repository-relative: the dataset mirrors the repository layout. Resume state,
 locks and checkpoints never leave the host; weights are never downloaded. A push is refused
@@ -82,11 +84,12 @@ def main():
     parser.add_argument("action", choices=["pull", "push"])
     parser.add_argument("--include", nargs="+", required=True)
     parser.add_argument("--exclude", nargs="*", default=[])
+    parser.add_argument("--allow-checkpoints", action="store_true")
     args = parser.parse_args()
     os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
-    exclude = EXCLUDE + args.exclude
+    exclude = [p for p in EXCLUDE if not (args.allow_checkpoints and p == "*/checkpoint-*")] + args.exclude
     if args.action == "pull":
-        return pull(args.include, exclude + WEIGHTS)
+        return pull(args.include, exclude + ([] if args.allow_checkpoints else WEIGHTS))
     return push(args.include, exclude)
 
 

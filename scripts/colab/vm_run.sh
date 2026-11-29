@@ -66,6 +66,8 @@ done
 if (( needs_judges )); then bash scripts/pool/fetch_judge_models.sh || fail "judge model download failed" 2; fi
 
 # ---- wave 1b: the official 14B run needs the complete sweep bracket here ----
+[[ "$WAVE" != 1b ]] || python3 scripts/colab/hf_sync.py pull --include "$REL_RESULTS/trans_review/sweeps/qwen25_14b_qlora_*" \
+    --allow-checkpoints || fail "HF sweep pull failed" 2
 if [[ "$WAVE" == 1b ]] && ! python3 tools/select_sweep_lr.py --sweep-root "$RCG_RESULTS_ROOT/trans_review/sweeps" \
         --stem qwen25_14b_qlora --quiet --require-complete >/dev/null 2>&1; then
     log "sweep bracket incomplete here; waiting"; status waiting 3; exit 3
@@ -110,7 +112,11 @@ if (( ${#probes[@]} )); then
 fi
 
 # ---- pool, with an HF push after every finished task ----
-push() { python3 scripts/colab/hf_sync.py push --include "${PUSH[@]}"; }
+# The 14B sweep bracket also carries its checkpoints (LR selection needs trainer_state.json and a
+# valid checkpoint on whichever host runs 107 or merges D): public dataset, user decision D-075.
+SWEEPS="$REL_RESULTS/trans_review/sweeps/qwen25_14b_qlora_*"
+push() { python3 scripts/colab/hf_sync.py push --include "${PUSH[@]}" &&
+         python3 scripts/colab/hf_sync.py push --include "$SWEEPS" --allow-checkpoints; }
 bash scripts/pool/pool.sh &
 POOL=$!
 last=$(ls "$STATE/done" | wc -l)
