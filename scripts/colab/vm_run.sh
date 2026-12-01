@@ -20,8 +20,8 @@ status running
 echo $$ > .colab/pid
 
 export HF_TOKEN="$(cat .hf_token)" HF_HUB_DISABLE_TELEMETRY=1
-# Colab hosts are A100 80GB via `colab new --gpu A100 --high-mem` (D-077; H100 has no quota).
-export RCG_TARGET_GPU="${RCG_TARGET_GPU:-a100_80gb}"
+# Colab hosts are H100 80GB via `colab new --gpu H100` (no --high-mem; user decision D-078).
+export RCG_TARGET_GPU="${RCG_TARGET_GPU:-h100_80gb}"
 # Colab exports MPLBACKEND=module://matplotlib_inline...; the venv has no matplotlib_inline, so
 # bert_score (metrics) crashed every ICL task and training pilot after generation.
 export MPLBACKEND=Agg
