@@ -98,6 +98,32 @@ if [[ "$WAVE" == 1b ]] && ! python3 tools/select_sweep_lr.py --sweep-root "$RCG_
     log "sweep bracket incomplete here; waiting"; status waiting 3; exit 3
 fi
 
+# ---- a migrating ICL task resumes from the prediction journal its previous VM pushed ----
+# One <out>.progress.tar per task on HF (not thousands of row files). Rows are atomic and bound to
+# the run fingerprint (PredictionJournal), so extracting without overwriting local rows is a safe union.
+ICL_OUTS=()
+labels=$(for id in $TASKS; do bash scripts/pool/chunks.sh | awk -F '\t' -v i="$id" '$1 == i && $4 ~ /^c_/ {print $4}'; done)
+if [[ -n "$labels" ]]; then
+    while read -r _ out; do ICL_OUTS+=("${out#"$ROOT"/}"); done < <(python3 scripts/colab/icl_output.py "$RCG_RESULTS_ROOT" $labels)
+fi
+for out in "${ICL_OUTS[@]}"; do
+    python3 scripts/colab/hf_sync.py pull --include "$out.progress.tar" >/dev/null 2>&1 || true
+    if [[ -s "$out.progress.tar" ]]; then
+        tar -xf "$out.progress.tar" -C "$(dirname "$out")" --skip-old-files &&
+            log "resumed $(ls "$out.progress" | grep -c '^row-') journal rows of $(basename "$out") from HF"
+    fi
+done
+push_journals() {   # pack each running ICL journal into one file and push it
+    local out rc=0
+    for out in "${ICL_OUTS[@]}"; do
+        [[ -d "$out.progress" ]] || continue
+        tar -cf "$out.progress.tar.tmp" -C "$(dirname "$out")" "$(basename "$out").progress" &&
+            mv -f "$out.progress.tar.tmp" "$out.progress.tar" &&
+            python3 scripts/colab/hf_sync.py push --include "$out.progress.tar" || rc=1
+    done
+    return $rc
+}
+
 # ---- a migrating 14B sweep resumes from the checkpoints its previous VM pushed ----
 if (( ${#SWEEP_DIRS[@]} )); then
     python3 scripts/colab/hf_sync.py pull --include "${SWEEP_DIRS[@]}" --allow-checkpoints || fail "HF sweep checkpoint pull failed" 2
@@ -165,9 +191,12 @@ POOL=$!
 # TERM makes the pool checkpoint (USR1) and stop its tasks, setsid children included (pool.sh).
 trap 'kill -TERM "$POOL" 2>/dev/null && wait "$POOL" 2>/dev/null' EXIT
 last=$(ls "$STATE/done" | wc -l)
-ckpt_pushed=$(date +%s)
+ckpt_pushed=$(date +%s) journal_pushed=$(date +%s)
 while kill -0 "$POOL" 2>/dev/null; do
     sleep 60
+    if (( ${#ICL_OUTS[@]} && $(date +%s) - journal_pushed >= ${RCG_JOURNAL_PUSH_EVERY:-600} )); then
+        push_journals >> "$RCG_LOG_ROOT/hf-push.log" 2>&1 && journal_pushed=$(date +%s) || log "journal push failed; retrying next check"
+    fi
     if (( ${#SWEEP_DIRS[@]} && $(date +%s) - ckpt_pushed >= ${RCG_CKPT_PUSH_EVERY:-1800} )); then
         log "pushing sweep checkpoints"
         push_sweeps >> "$RCG_LOG_ROOT/hf-push.log" 2>&1 && ckpt_pushed=$(date +%s) || log "checkpoint push failed; retrying next check"
