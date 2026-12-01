@@ -314,10 +314,57 @@ RCG_POOL_STATE="$scratch/state" bash scripts/pool/pool_status.sh > "$scratch/sta
 grep -qE '^group .* external$' "$scratch/status.out" || fail "status lacks external column"
 bash scripts/colab/partition.sh check > /dev/null || fail "partition table check"
 
+# 11b. Dynamic dispatch (RCG_POOL_WAIT_EXTERNAL=1): the pool stays up while a task is out on another
+#      host, re-enters it once the dispatcher removes the marker (rolling merge), then runs its
+#      dependents; a stop while waiting exits 75 (continue), never 0.
+wait_setup() {
+    reset; mkdir -p "$scratch/state/done" "$scratch/state/external"
+    for id in $(cut -f1 "$scratch/deps"); do [[ "$id" =~ ^10[4-7]$ ]] || touch "$scratch/state/done/$id"; done
+    touch "$scratch/state/external/105"
+}
+wait_for() { local i; for i in $(seq 200); do eval "$1" && return 0; sleep 0.1; done; return 1; }
+wait_setup
+( RCG_POOL_WAIT_EXTERNAL=1 RCG_POOL_EXTERNAL_POLL=0.05 run_pool > "$scratch/wait.rc" ) &
+wpid=$!
+wait_for 'grep -q "^end 104 " "$EVENTS" 2>/dev/null && grep -q "^end 106 " "$EVENTS"' || fail "wait mode: own sweeps not run"
+sleep 0.5
+kill -0 "$wpid" 2>/dev/null || fail "wait mode: pool exited while 105 was external"
+grep -qE '^start 10[57] ' "$EVENTS" && fail "wait mode: external 105 or its dependent 107 started"
+rm "$scratch/state/external/105"
+wait "$wpid"
+[[ $(cat "$scratch/wait.rc") == 0 ]] || fail "wait mode: expected exit 0 after the merge, got $(cat "$scratch/wait.rc")"
+grep -q '^start 105 ' "$EVENTS" && grep -q '^start 107 ' "$EVENTS" || fail "wait mode: 105/107 not run after the merge"
+(( $(grep -n '^end 105 .* 0$' "$EVENTS" | cut -d: -f1) < $(grep -n '^start 107 ' "$EVENTS" | cut -d: -f1) )) || fail "wait mode: 107 started before 105 ended"
+wait_setup; touch "$scratch/state/wait_external"      # the sticky file switch, no env
+( RCG_POOL_EXTERNAL_POLL=0.05 run_pool > "$scratch/wait.rc" ) &
+wpid=$!
+wait_for 'grep -q "^end 106 " "$EVENTS" 2>/dev/null' || fail "wait mode (stop): own sweeps not run"
+touch "$scratch/state/stop"; wait "$wpid"
+[[ $(cat "$scratch/wait.rc") == 75 ]] || fail "wait mode: stop while waiting must exit 75, got $(cat "$scratch/wait.rc")"
+
+wait_setup     # idle cap: only external work for RCG_POOL_EXTERNAL_MAX_IDLE -> release the GPUs (exit 0)
+[[ $(RCG_POOL_WAIT_EXTERNAL=1 RCG_POOL_EXTERNAL_POLL=0.05 RCG_POOL_EXTERNAL_MAX_IDLE=1 run_pool) == 0 ]] || fail "wait mode: idle cap must exit 0"
+grep -q "releasing the GPUs" "$scratch/pool.out" || fail "wait mode: idle release not logged"
+[[ $(cut -d' ' -f1 "$scratch/state/last_exit") == 0 ]] || fail "wait mode: idle release last_exit"
+grep -q '^start 105 ' "$EVENTS" && fail "wait mode (idle): external 105 launched"
+
+# 11c. Launch order follows $STATE/priority (scripts/pool/priority.sh): with ICL 71 and the 14B sweep
+#      104 both ready on one single-task GPU, the sweep starts first; without the file, ID order.
+prio_setup() {
+    reset; mkdir -p "$scratch/state/done"
+    for id in $(cut -f1 "$scratch/deps"); do [[ "$id" == 71 || "$id" == 104 ]] || touch "$scratch/state/done/$id"; done
+}
+prio_setup; bash scripts/pool/priority.sh > "$scratch/state/priority"
+[[ $(RCG_POOL_GPUS=0 RCG_POOL_MAX_PER_GPU=1 run_pool) == 0 ]] || fail "priority: exit"
+[[ $(awk '$1 == "start" {print $2; exit}' "$EVENTS") == 104 ]] || fail "priority: 104 did not start first"
+prio_setup
+[[ $(RCG_POOL_GPUS=0 RCG_POOL_MAX_PER_GPU=1 run_pool) == 0 ]] || fail "no priority: exit"
+[[ $(awk '$1 == "start" {print $2; exit}' "$EVENTS") == 71 ]] || fail "no priority file: expected ID order (71 first)"
+
 # 10. Status summary is read-only and reports progress and failures.
 reset; mkdir -p "$scratch/state/done" "$scratch/state/failed"; touch "$scratch/state/done/1" "$scratch/state/done/2"
 echo "9.fake 3 /x/log" > "$scratch/state/failed/3"
 RCG_POOL_STATE="$scratch/state" bash scripts/pool/pool_status.sh > "$scratch/status.out"
 grep -qE '^00_07_infrastructure +1 +1 ' "$scratch/status.out" && grep -q 'FAILED 3 .* exit 3 log /x/log' "$scratch/status.out" || fail "status output"
 
-printf 'PASS: pool order/caps/packing, stop->resume, failure isolation, OOM retry, foreign GPU memory, Slurm deadline/GPUs/leases, tree kill, status, partitions\n'
+printf 'PASS: pool order/caps/packing, stop->resume, failure isolation, OOM retry, foreign GPU memory, Slurm deadline/GPUs/leases, tree kill, status, partitions, wait-external, priority\n'

@@ -2,6 +2,7 @@
 # One Colab host's share of the revision pool (D-071/D-072). Started detached by the local
 # fleet watcher; safe to rerun after any failure or on a fresh VM (every step is idempotent).
 #   bash scripts/colab/vm_run.sh <host> <wave>        e.g. kha-1 1, phuc-1 1b
+#   RCG_TASKS=105 RCG_SEEDS=1 bash scripts/colab/vm_run.sh <host> dyn   one dispatched task (D-079)
 # The repository must sit at the A100's absolute path: ICL identities and checkpoint
 # metadata store absolute paths, and the A100 adopts these artifacts on merge (D-074).
 # Steps: environment -> HF pull (inputs + results) -> partition -> admission probes -> pool,
@@ -20,8 +21,8 @@ status running
 echo $$ > .colab/pid
 
 export HF_TOKEN="$(cat .hf_token)" HF_HUB_DISABLE_TELEMETRY=1
-# Colab hosts are H100 80GB via `colab new --gpu H100` (no --high-mem; user decision D-078).
-export RCG_TARGET_GPU="${RCG_TARGET_GPU:-h100_80gb}"
+# Colab hosts are A100 80GB via `colab new --gpu A100 --high-mem` (D-079).
+export RCG_TARGET_GPU="${RCG_TARGET_GPU:-a100_80gb}"
 # Colab exports MPLBACKEND=module://matplotlib_inline...; the venv has no matplotlib_inline, so
 # bert_score (metrics) crashed every ICL task and training pilot after generation.
 export MPLBACKEND=Agg
@@ -37,6 +38,17 @@ STATE="$RCG_RESULTS_ROOT/.pool"
 REL_RESULTS=assets/results/revision-a100-eager REL_JUDGES=assets/results/a100-eager-judges
 PUSH=("$REL_RESULTS/*" "$REL_JUDGES/*" "assets/logs/colab/$HOST/*" "assets/results/colab-$HOST-preflight/admissions/*")
 fail() { log "$1"; status failed "$2"; exit "$2"; }
+# This run's task IDs: the dispatcher's RCG_TASKS ("1,3-5"), else the static partitions.tsv row.
+my_tasks() {
+    if [[ -n "${RCG_TASKS:-}" ]]; then bash scripts/colab/partition.sh expand "$RCG_TASKS"
+    else bash scripts/colab/partition.sh list "$WAVE" "$HOST"; fi
+}
+TASKS=$(my_tasks) && [[ -n "$TASKS" ]] || fail "bad task list (RCG_TASKS='${RCG_TASKS:-}', wave $WAVE)" 2
+# A 14B sweep (104-106 -> qwen25_14b_qlora_0..2) moves between VMs with its recovery checkpoints.
+SWEEP_DIRS=()
+for id in $TASKS; do
+    (( id >= 104 && id <= 106 )) && SWEEP_DIRS+=("$REL_RESULTS/trans_review/sweeps/qwen25_14b_qlora_$(( id - 104 ))/*")
+done
 mkdir -p "$RCG_LOG_ROOT"
 
 # ---- environment (torch 2.4.1 + requirements.txt pins, as the local codereview env, D-073) ----
@@ -65,10 +77,18 @@ python3 -c 'from tools.a100_preflight import require_gpu; print("GPU:", require_
 python3 scripts/colab/hf_sync.py pull --include "assets/data/Trans_Review/*" "assets/data/Code_Review/*" \
     "assets/models/llm-as-judge/table-results/inputs/*" "$REL_RESULTS/*" "$REL_JUDGES/*" || fail "HF pull failed" 2
 needs_judges=0
-for id in $(bash scripts/colab/partition.sh list "$WAVE" "$HOST"); do
+for id in $TASKS; do
     (( id >= 110 )) && needs_judges=1
 done
 if (( needs_judges )); then bash scripts/pool/fetch_judge_models.sh || fail "judge model download failed" 2; fi
+# llama-legacy shards (159-176) score the paper's legacy outputs: their JSONs only (D-079; weights never pulled)
+for id in $TASKS; do
+    if (( id >= 159 && id <= 176 )); then
+        python3 scripts/colab/hf_sync.py pull --include "assets/models/review-code-generation/*" \
+            "assets/models/review-code-generation-code-changes/*" || fail "legacy judge input pull failed" 2
+        break
+    fi
+done
 
 # ---- wave 1b: the official 14B run needs the complete sweep bracket here ----
 [[ "$WAVE" != 1b ]] || python3 scripts/colab/hf_sync.py pull --include "$REL_RESULTS/trans_review/sweeps/qwen25_14b_qlora_*" \
@@ -78,8 +98,20 @@ if [[ "$WAVE" == 1b ]] && ! python3 tools/select_sweep_lr.py --sweep-root "$RCG_
     log "sweep bracket incomplete here; waiting"; status waiting 3; exit 3
 fi
 
+# ---- a migrating 14B sweep resumes from the checkpoints its previous VM pushed ----
+if (( ${#SWEEP_DIRS[@]} )); then
+    python3 scripts/colab/hf_sync.py pull --include "${SWEEP_DIRS[@]}" --allow-checkpoints || fail "HF sweep checkpoint pull failed" 2
+fi
+
 # ---- partition; failed tasks get two more attempts across reruns ----
-bash scripts/colab/partition.sh apply "$WAVE" "$HOST" "$STATE" || fail "partition failed" 2
+if [[ -n "${RCG_TASKS:-}" ]]; then
+    # A dispatched task always runs here: a done marker left by an earlier run on this VM would
+    # make the pool skip it and report success without work (pool_deps seeds are re-applied).
+    for id in $TASKS; do rm -f "$STATE/done/$id"; done
+    bash scripts/colab/partition.sh apply-ids "$RCG_TASKS" "${RCG_SEEDS:--}" "$HOST" "$STATE" || fail "partition failed" 2
+else
+    bash scripts/colab/partition.sh apply "$WAVE" "$HOST" "$STATE" || fail "partition failed" 2
+fi
 mkdir -p .colab/attempts "$STATE/failed"
 for f in "$STATE"/failed/*; do
     [[ -e "$f" ]] || continue
@@ -92,7 +124,7 @@ done
 declare -A GEN_BS=([codet5]=32 [plbart]=32 [qwen25-0.5b]=64 [qwen25]=16 [qwen15]=8 [qwen25-14b]=16)
 declare -A ICL_BS=([qwen25-0.5b]=16 [qwen25]=8 [qwen15]=4)
 probes=()
-mine=" $(bash scripts/colab/partition.sh list "$WAVE" "$HOST" | tr '\n' ' ') "
+mine=" $(tr '\n' ' ' <<< "$TASKS") "
 while IFS=$'\t' read -r id _ admission; do
     [[ "$mine" == *" $id "* ]] || continue
     case "$admission" in
@@ -117,16 +149,29 @@ if (( ${#probes[@]} )); then
 fi
 
 # ---- pool, with an HF push after every finished task ----
-# The 14B sweep bracket also carries its checkpoints (LR selection needs trainer_state.json and a
-# valid checkpoint on whichever host runs 107 or merges D): public dataset, user decision D-075.
-SWEEPS="$REL_RESULTS/trans_review/sweeps/qwen25_14b_qlora_*"
-push() { python3 scripts/colab/hf_sync.py push --include "${PUSH[@]}" &&
-         python3 scripts/colab/hf_sync.py push --include "$SWEEPS" --allow-checkpoints; }
+# A 14B sweep also carries its checkpoints (LR selection needs trainer_state.json and a valid
+# checkpoint on whichever host runs 107; a replacement VM resumes from them): public dataset,
+# user decisions D-075/D-079. Only this host's own sweep dirs, pruned of rotated checkpoints.
+push_sweeps() { (( ${#SWEEP_DIRS[@]} == 0 )) ||
+    python3 scripts/colab/hf_sync.py push --include "${SWEEP_DIRS[@]}" --allow-checkpoints --prune-checkpoints; }
+push() { python3 scripts/colab/hf_sync.py push --include "${PUSH[@]}" && push_sweeps; }
+# Files pulled at start are not ours to push back (a newer HF copy may exist by then): every push
+# below uploads only files modified after this point (RCG_PUSH_NEWER_THAN, hf_sync.py).
+touch .colab/pulled; export RCG_PUSH_NEWER_THAN="$(stat -c %Y .colab/pulled)"
 bash scripts/pool/pool.sh &
 POOL=$!
+# This runner exiting (killed, VM session dropped) takes its pool and tasks with it, so a
+# relaunched runner never finds a live orphan training on the same GPU and run dir.
+# TERM makes the pool checkpoint (USR1) and stop its tasks, setsid children included (pool.sh).
+trap 'kill -TERM "$POOL" 2>/dev/null && wait "$POOL" 2>/dev/null' EXIT
 last=$(ls "$STATE/done" | wc -l)
+ckpt_pushed=$(date +%s)
 while kill -0 "$POOL" 2>/dev/null; do
     sleep 60
+    if (( ${#SWEEP_DIRS[@]} && $(date +%s) - ckpt_pushed >= ${RCG_CKPT_PUSH_EVERY:-1800} )); then
+        log "pushing sweep checkpoints"
+        push_sweeps >> "$RCG_LOG_ROOT/hf-push.log" 2>&1 && ckpt_pushed=$(date +%s) || log "checkpoint push failed; retrying next check"
+    fi
     n=$(ls "$STATE/done" | wc -l)
     if (( n != last )); then
         log "done markers $last -> $n: pushing"
@@ -141,5 +186,10 @@ for attempt in 1 2 3; do
     sleep 120
 done
 (( push_rc == 0 )) || fail "final HF push failed" 4
+if (( pool_rc == 0 )); then   # every task of this run must really be done (not left external)
+    for id in $TASKS; do
+        [[ -e "$STATE/done/$id" ]] || { log "task $id has no done marker after the pool"; pool_rc=1; }
+    done
+fi
 if (( pool_rc == 0 )); then status done 0; else status failed "$pool_rc"; fi
 exit "$pool_rc"

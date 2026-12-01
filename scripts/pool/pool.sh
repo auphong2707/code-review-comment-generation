@@ -29,11 +29,20 @@ default_max_per_gpu=4
 MAX_PER_GPU="${RCG_POOL_MAX_PER_GPU:-$default_max_per_gpu}"
 LAUNCH_GAP="${RCG_POOL_LAUNCH_GAP:-30}"      # stagger model loads (host RAM, NFS)
 POLL="${RCG_POOL_POLL:-15}"
+# Dynamic dispatch (plans/a100-main-replan): keep polling while other hosts hold external tasks;
+# the dispatcher merges each one and removes its marker, and the pool re-enters it here.
+WAIT_EXTERNAL=0; [[ "${RCG_POOL_WAIT_EXTERNAL:-0}" != 1 ]] || WAIT_EXTERNAL=1
+EXTERNAL_POLL="${RCG_POOL_EXTERNAL_POLL:-60}"
+# Waiting with nothing to run this long releases the GPUs (exit 0, no continuation); the
+# dispatcher resubmits once a merge gives this host work again.
+EXTERNAL_MAX_IDLE="${RCG_POOL_EXTERNAL_MAX_IDLE:-3600}"
+ext_idle_since=0 IDLE_RELEASE=0
 MARGIN="${RCG_POOL_MARGIN:-1800}"            # stop launching/checkpoint this long before walltime
 GRACE="${RCG_POOL_GRACE:-1200}"              # wait this long for tasks to commit checkpoints
 TASK_CMD="${RCG_POOL_TASK_CMD:-bash scripts/pool/run_chunk.sh --body}"
 SQUEUE="${RCG_SQUEUE:-squeue}" SACCT="${RCG_SACCT:-sacct}"
 mkdir -p "$STATE"/{done,failed,lease,exclusive,defer,external} "$LOGS"
+[[ ! -e "$STATE/wait_external" ]] || WAIT_EXTERNAL=1     # sticky switch for every later job
 log() { printf '%s pool %s: %s\n' "$(date '+%F %T')" "${JOB%%.*}" "$*"; }
 
 # ---- task table -----------------------------------------------------------
@@ -47,6 +56,19 @@ done < <(bash scripts/pool/pool_deps.sh)
 while IFS=$'\t' read -r id kind phase item; do
     LABEL["$id"]="$kind $phase $item"
 done < <(bash scripts/pool/chunks.sh)
+# Launch order: $STATE/priority (scripts/pool/priority.sh, longest first; D-079) when present,
+# then any remaining IDs in inventory order. Re-read every cycle so it can change while running.
+ORDER=()
+launch_order() {
+    local id; declare -A seen=(); ORDER=()
+    if [[ -s "$STATE/priority" ]]; then
+        while read -r id; do
+            [[ -n "${DEPS[$id]+x}" && -z "${seen[$id]:-}" ]] || continue
+            ORDER+=("$id"); seen[$id]=1
+        done < "$STATE/priority"
+    fi
+    for id in "${IDS[@]}"; do [[ -n "${seen[$id]:-}" ]] || ORDER+=("$id"); done
+}
 (( ${#IDS[@]} )) || { echo "Empty inventory" >&2; exit 2; }
 
 # GPU memory a task needs: pilot peak reserved + context, clamped to the budget. A missing
@@ -146,7 +168,9 @@ DEADLINE=$(( $(date +%s) + remaining - MARGIN ))
 job_alive() {   # dead only on positive evidence; a failing squeue must never free a lease
     local owner="$1" out state rc=0
     [[ "$owner" == "$JOB" ]] && return 0
-    [[ "$owner" == local-* ]] && return 1
+    # A local pool (Colab VM) is alive while its process is: a relaunched runner must not
+    # re-run a task its predecessor's still-running pool holds (same GPU, same run dir).
+    [[ "$owner" == local-* ]] && { kill -0 "${owner#local-}" 2>/dev/null; return; }
     out=$("$SQUEUE" -h -j "$owner" -o %T 2>&1) || rc=$?
     # Still listed: pending/running/completing; a listed terminal state (kept for
     # MinJobAge after the end) means it has ended.
@@ -322,7 +346,8 @@ while true; do
         HOLD_ID=""; HOLD_GPU=""
     fi
     pending=0 ready_waiting=0 unfit_waiting=0
-    for id in "${IDS[@]}"; do
+    launch_order
+    for id in "${ORDER[@]}"; do
         [[ -e "$STATE/done/$id" || -e "$STATE/failed/$id" || -n "${PID_OF[$id]:-}" ]] && continue
         [[ -n "${BLOCKED[$id]:-}" || -n "${PARKED[$id]:-}" || -n "${EXT_WAIT[$id]:-}" ]] && continue
         pending=$((pending + 1))
@@ -352,6 +377,9 @@ while true; do
         mkdir "$STATE/lease/$id" 2>/dev/null || continue     # another pool took it
         # Listing (not stat) defeats NFS negative-lookup caching of another pool's marker.
         if ls "$STATE/done" | grep -qx "$id"; then rmdir "$STATE/lease/$id"; continue; fi
+        # A dispatcher claim may land between mark_blocked and the lease: it writes external/<id>
+        # then checks for a lease, so one side always sees the other (lease first, then recheck).
+        if ls "$STATE/external" | grep -qx "$id"; then rmdir "$STATE/lease/$id"; continue; fi
         launch "$id" "$gpu" "$cost"; last_launch=$(date +%s)
         [[ "$id" != "$HOLD_ID" ]] || { HOLD_ID=""; HOLD_GPU=""; }
     done
@@ -364,8 +392,15 @@ while true; do
         nap "$POLL"; continue
     fi
     unfit_since=0
+    (( ${#PID_OF[@]} == 0 && ready_waiting == 0 )) || ext_idle_since=0
     if (( ${#PID_OF[@]} == 0 && ready_waiting == 0 )); then
-        (( pending == 0 )) && break                                   # all done or blocked
+        if (( pending == 0 )); then                                   # all done, blocked or external
+            (( WAIT_EXTERNAL && ${#EXT_WAIT[@]} )) || break
+            (( ext_idle_since )) || { ext_idle_since=$(date +%s)
+                log "waiting for ${#EXT_WAIT[@]} task(s) on other hosts$( (( ${#BLOCKED[@]} )) && echo "; ${#BLOCKED[@]} blocked by failures: see failed/")"; }
+            if (( $(date +%s) - ext_idle_since >= EXTERNAL_MAX_IDLE )); then IDLE_RELEASE=1; break; fi
+            nap "$EXTERNAL_POLL"; continue                            # wait for the next merge
+        fi
         foreign_leases || { reclaim_stale; foreign_leases || break; }  # nothing can progress here
     fi
     nap "$POLL"
@@ -396,6 +431,15 @@ log "summary: ${done_n}/${#IDS[@]} done, ${failed_n} failed, ${#BLOCKED[@]} bloc
 # last_exit records the verdict: 0 complete, 75 continue, 1 left to the user.
 leave() { printf '%s %s %s\n' "$1" "$JOB" "$(date +%s)" > "$STATE/last_exit"; exit "$1"; }
 (( done_n == ${#IDS[@]} )) && leave 0
+# Wait mode: tasks still out on other hosts mean this host continues (next job or resubmit).
+if (( WAIT_EXTERNAL && ${#EXT_WAIT[@]} )); then
+    (( failed_n == 0 )) || log "failed tasks here: $(ls "$STATE/failed" | tr '\n' ' ')(fix them; the external ones continue)"
+    if (( IDLE_RELEASE )); then
+        log "idle ${EXTERNAL_MAX_IDLE}s with only external work: releasing the GPUs; the dispatcher resubmits when work is ready"
+        leave 0
+    fi
+    log "${#EXT_WAIT[@]} task(s) still on other hosts; continuing"; leave 75
+fi
 for id in "${IDS[@]}"; do      # runnable work left for a later pool?
     [[ -e "$STATE/done/$id" || -e "$STATE/failed/$id" || -n "${BLOCKED[$id]:-}" || -n "${EXT_WAIT[$id]:-}" ]] && continue
     leave 75
