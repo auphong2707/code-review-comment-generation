@@ -381,7 +381,10 @@ while true; do
         # then checks for a lease, so one side always sees the other (lease first, then recheck).
         if ls "$STATE/external" | grep -qx "$id"; then rmdir "$STATE/lease/$id"; continue; fi
         launch "$id" "$gpu" "$cost"; last_launch=$(date +%s)
-        [[ "$id" != "$HOLD_ID" ]] || { HOLD_ID=""; HOLD_GPU=""; }
+        # A launch that consumes the hold ends this pass: the next pass starts again from the top
+        # of the order, so the next hold goes to the highest-priority waiting task, not to whatever
+        # follows this one (a hold chain 163 -> 164 -> 165 starved 104, job 79512).
+        [[ "$id" != "$HOLD_ID" ]] || { HOLD_ID=""; HOLD_GPU=""; break; }
     done
     if (( ${#PID_OF[@]} == 0 && ready_waiting == 0 && unfit_waiting )); then
         # Every ready task is bigger than what other jobs leave on our GPUs: wait a while

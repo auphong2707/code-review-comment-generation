@@ -361,10 +361,32 @@ prio_setup
 [[ $(RCG_POOL_GPUS=0 RCG_POOL_MAX_PER_GPU=1 run_pool) == 0 ]] || fail "no priority: exit"
 [[ $(awk '$1 == "start" {print $2; exit}' "$EVENTS") == 71 ]] || fail "no priority file: expected ID order (71 first)"
 
+# 11d. Holds go to the highest-priority waiting task: on one GPU (budget 70) with judge shards
+#      (cost 7 here -> use whole-GPU costs) the sweep 104 must not be starved by a hold chain over
+#      159, 160, 161 ... . Every task costs 40 GiB, so only one fits and each launch needs a hold.
+reset; mkdir -p "$scratch/state/done"
+for id in $(cut -f1 "$scratch/deps"); do [[ "$id" == 104 || ( "$id" -ge 159 && "$id" -le 163 ) ]] || touch "$scratch/state/done/$id"; done
+for name in train_qwen25-14b_qlora_trans_review judge_llama-judge_4096; do
+    cp "$scratch/pre/admissions/$name.json" "$scratch/pre/admissions/$name.json.bak"
+    printf '{"admitted": true, "peak_reserved_gib": 38}\n' > "$scratch/pre/admissions/$name.json"
+done
+printf '159\n104\n160\n161\n162\n163\n' > "$scratch/state/priority"
+echo ok2 > "$scratch/mode/default"
+mkdir -p "$scratch/state/external"; touch "$scratch/state/external/104"   # becomes ready mid-chain
+( wait_for 'grep -q "^start 159 " "$EVENTS" 2>/dev/null' && sleep 0.5 && rm -f "$scratch/state/external/104" ) &
+[[ $(RCG_POOL_GPUS=0 run_pool) == 0 ]] || fail "hold chain: exit"
+order=$(awk '$1 == "start" {print $2}' "$EVENTS" | tr '\n' ' ')
+# 160 already holds the GPU when 104 becomes ready; 104 must come right after it, not after 163.
+[[ "$order" == "159 160 104 161 162 163 " ]] || fail "hold chain: expected 159 160 104 161..., got '$order'"
+for name in train_qwen25-14b_qlora_trans_review judge_llama-judge_4096; do
+    mv "$scratch/pre/admissions/$name.json.bak" "$scratch/pre/admissions/$name.json"
+done
+rm -f "$scratch/mode/default"
+
 # 10. Status summary is read-only and reports progress and failures.
 reset; mkdir -p "$scratch/state/done" "$scratch/state/failed"; touch "$scratch/state/done/1" "$scratch/state/done/2"
 echo "9.fake 3 /x/log" > "$scratch/state/failed/3"
 RCG_POOL_STATE="$scratch/state" bash scripts/pool/pool_status.sh > "$scratch/status.out"
 grep -qE '^00_07_infrastructure +1 +1 ' "$scratch/status.out" && grep -q 'FAILED 3 .* exit 3 log /x/log' "$scratch/status.out" || fail "status output"
 
-printf 'PASS: pool order/caps/packing, stop->resume, failure isolation, OOM retry, foreign GPU memory, Slurm deadline/GPUs/leases, tree kill, status, partitions, wait-external, priority\n'
+printf 'PASS: pool order/caps/packing, stop->resume, failure isolation, OOM retry, foreign GPU memory, Slurm deadline/GPUs/leases, tree kill, status, partitions, wait-external, priority, hold order\n'
