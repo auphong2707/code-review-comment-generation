@@ -14,6 +14,8 @@ case "$RCG_CHUNK_KIND" in
             run_step "j_require_$phase" "$PYTHON" tools/campaign_status.py "$phase" --results-root "$REVISION_ROOT"
         done
         run_step j_build_jobs "$PYTHON" tools/revision_judge_jobs.py --results-root "$REVISION_ROOT" --out "$JOBS_FILE"
+        # Base budget for both judges; a CPU-only prepare step cannot probe QWEN_JUDGE_TOKENS,
+        # which qwen-revision shards qualify on their own GPU (D-082).
         for model in qwen-judge llama-judge; do
             run_step "j_qualify_$model" "$PYTHON" tools/a100_inference_probe.py --kind judge --model "$model" \
                 --max-input-tokens "$TOKEN_LIMIT" --batch-size "$JUDGE_BS" --out-root "$PREFLIGHT_ROOT" --check
@@ -22,11 +24,21 @@ case "$RCG_CHUNK_KIND" in
     judge|summary)
         # Every pass scores each row once (k=1, including the legacy Llama pass) in batches
         # of JUDGE_BS rows. Neither k nor the batch size is part of the cache key.
+        limit="$TOKEN_LIMIT"; [[ "$RCG_CHUNK_PHASE" != qwen-revision ]] || limit="$QWEN_JUDGE_TOKENS"
         args=(--out-root "$JUDGE_ROOT/$RCG_CHUNK_PHASE" --judge-local-files-only --judge-device cuda
-              --judge-k 1 --judge-batch-size "$JUDGE_BS" --judge-input-token-limit "$TOKEN_LIMIT")
+              --judge-k 1 --judge-batch-size "$JUDGE_BS" --judge-input-token-limit "$limit")
         count=48
         case "$RCG_CHUNK_PHASE" in
             qwen-revision)
+                # Qualify this budget on the task's own GPU once (D-082): the prepare step
+                # checked the old budget, and a stale or missing report must not be skipped.
+                if [[ "$RCG_CHUNK_KIND" == judge && "$limit" != "$TOKEN_LIMIT" ]]; then
+                    probe=("$PYTHON" tools/a100_inference_probe.py --kind judge --model qwen-judge
+                           --max-input-tokens "$limit" --batch-size "$JUDGE_BS" --out-root "$PREFLIGHT_ROOT")
+                    if [[ "$DRY" == 1 ]] || ! "${probe[@]}" --check >/dev/null 2>&1; then
+                        run_step "j_qualify_qwen-judge_$limit" "${probe[@]}"
+                    fi
+                fi
                 args+=(--jobs-file "$JOBS_FILE" --judge-model-path assets/models/llm-judge/Qwen2.5-Coder-3B-Instruct) ;;
             llama-legacy|llama-revision)
                 args+=(--backend hf-chat --column-prefix llama_judge_

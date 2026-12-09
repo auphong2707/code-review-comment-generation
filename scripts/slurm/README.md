@@ -118,6 +118,7 @@ dependents.
 | `RCG_LOG_ROOT` | `assets/logs/a100` (per-phase directories) |
 | `RCG_POOL_MAX_PER_GPU` | 1 with eager, 4 with SDPA |
 | `JUDGE_MAX_INPUT_TOKENS` | 4096 |
+| `QWEN_JUDGE_MAX_INPUT_TOKENS` | 6144 with eager (one row up to 12,288), else `JUDGE_MAX_INPUT_TOKENS`; qwen-revision shards qualify it on their GPU when no current report exists |
 | `WANDB_MODE` | offline |
 
 Use separate roots from earlier runs and frozen inputs. Training leaf names and

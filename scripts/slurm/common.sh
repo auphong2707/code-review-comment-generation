@@ -23,6 +23,10 @@ PREFLIGHT_ROOT="${RCG_PREFLIGHT_ROOT:-$ROOT_DIR/assets/results/$ROOT_TAG-preflig
 declare -A GEN_BS=([codet5]=32 [plbart]=32 [qwen25-0.5b]=64 [qwen25]=16 [qwen15]=8 [qwen25-14b]=16)
 declare -A ICL_BS=([qwen25-0.5b]=64 [qwen25]=16 [qwen15]=8)
 JUDGE_BS=16
+# Qwen judge token budget per row (D-082). Eager batch 2 admits one row of 2x this budget:
+# 4096 gave 8192, below the 11.6-11.8k-token CodeReviewer test row 6923 (its 12,000-char
+# truncated diff) that every CR ICL job contains. Not part of any cache key.
+QWEN_JUDGE_TOKENS="${QWEN_JUDGE_MAX_INPUT_TOKENS:-${JUDGE_MAX_INPUT_TOKENS:-4096}}"
 if [[ "$A100_ATTENTION" == eager ]]; then
     # Eager attention materializes batch x 3 beams x heads x 2048^2 FP32 scores at
     # prefill: 42 GiB at the old 0.5B batch of 64 (the observed OOM), ~5 GiB at 8.
@@ -32,6 +36,8 @@ if [[ "$A100_ATTENTION" == eager ]]; then
     # Older PyTorch also makes the judges use eager attention. Batch 2 qualifies
     # two 4096-token rows and a single 8192-token row at the default token budget.
     JUDGE_BS=2
+    # 6144 x 2 = 12,288-token single rows (> 11,845, the longest qwen-revision prompt).
+    QWEN_JUDGE_TOKENS="${QWEN_JUDGE_MAX_INPUT_TOKENS:-6144}"
 fi
 CR_SUBSET="paper/generated/cr_judge_subset.json"
 JOB_TAG="${RCG_PHASE:-${PBS_JOBNAME:-${SLURM_JOB_NAME:-local}}}"
