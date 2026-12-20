@@ -55,7 +55,7 @@ def test_unknown_protocol_raises():
 def parse_dir_name(name):
     for stem in sorted(PREFIXES, key=len, reverse=True):
         if name.startswith(stem + "_"):
-            m = re.fullmatch(r"(\w+?)_official(?:_rank_\d+)?_([\d.e-]+)", name[len(stem) + 1:])
+            m = re.fullmatch(r"(\w+?)_official_([\d.e-]+)", name[len(stem) + 1:])
             if m:
                 return PREFIXES[stem], m.group(1), float(m.group(2))
     return None
@@ -111,4 +111,4 @@ def test_harvested_args_match_spec_plus_overrides(dataset, path):
 def test_harvest_saw_assets():
     if not ASSETS_ROOTS["trans_review"].is_dir():
         pytest.skip("assets/ not present")
-    assert len(harvest_cases()) >= 50  # 28 TR + 23 CR dirs with training_args.txt
+    assert len(harvest_cases()) >= 36  # >= 18 TR + 18 CR frozen paper dirs with training_args.txt

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared server runtime. Plain DRY=1 previews need only Bash (RCG_JSON=0).
 set -euo pipefail
-ROOT_DIR="${RCG_ROOT:-${PBS_O_WORKDIR:-${SLURM_SUBMIT_DIR:-$PWD}}}"
+ROOT_DIR="${RCG_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}"
 cd "$ROOT_DIR"
 [[ -f src/train.py ]] || { echo "Submit from repository root or set RCG_ROOT" >&2; exit 2; }
 DRY="${DRY:-0}"
@@ -40,7 +40,7 @@ if [[ "$A100_ATTENTION" == eager ]]; then
     QWEN_JUDGE_TOKENS="${QWEN_JUDGE_MAX_INPUT_TOKENS:-6144}"
 fi
 CR_SUBSET="paper/generated/cr_judge_subset.json"
-JOB_TAG="${RCG_PHASE:-${PBS_JOBNAME:-${SLURM_JOB_NAME:-local}}}"
+JOB_TAG="${RCG_PHASE:-${SLURM_JOB_NAME:-local}}"
 LOG_ROOT="${RCG_LOG_ROOT:-$ROOT_DIR/assets/logs/a100}/$JOB_TAG"
 export PYTHONPATH="$ROOT_DIR:${PYTHONPATH:-}"
 export PYTHONUNBUFFERED=1 WANDB_MODE="${WANDB_MODE:-offline}" TOKENIZERS_PARALLELISM=false
@@ -49,10 +49,10 @@ STOP_REQUESTED=0
 ACTIVE_PID=""
 CHUNK_STEPS=0
 if [[ -n "${RCG_PBS_STEP:-}" ]]; then
-    [[ -z "${ONLY:-}${SKIP:-}" ]] || { echo "Do not combine a PBS chunk with ONLY/SKIP" >&2; exit 2; }
+    [[ -z "${ONLY:-}${SKIP:-}" ]] || { echo "Do not combine a single-step chunk with ONLY/SKIP" >&2; exit 2; }
 fi
 if [[ "$DRY" != 1 ]]; then
-    [[ -n "${PBS_JOBID:-}${SLURM_JOB_ID:-}" ]] || { echo "Run real jobs via PBS or Slurm on the server; use DRY=1 locally." >&2; exit 2; }
+    [[ -n "${SLURM_JOB_ID:-}" ]] || { echo "Run real jobs via Slurm on A100-vast; use DRY=1 locally." >&2; exit 2; }
     if [[ -n "${RCG_CONDA_ENV:-}" ]]; then
         source "${CONDA_SH:?Set CONDA_SH when selecting RCG_CONDA_ENV}"
         set +u; conda activate "$RCG_CONDA_ENV"; set -u
@@ -182,7 +182,7 @@ icl_run() {
 finish_report() {
     [[ "$STOP_REQUESTED" == 0 ]] || exit 75
     if [[ -n "${RCG_PBS_STEP:-}" ]]; then
-        [[ "$CHUNK_STEPS" == 1 ]] || { echo "PBS chunk must select exactly one step: $RCG_PBS_STEP" >&2; return 2; }
+        [[ "$CHUNK_STEPS" == 1 ]] || { echo "Pool chunk must select exactly one step: $RCG_PBS_STEP" >&2; return 2; }
         echo "Chunk complete: $RCG_PBS_STEP (whole-campaign gate is separate)"
     fi
     printf 'Phase %s: %s successful, %s filtered, %s failed\n' "$JOB_TAG" "${#STEPS_OK[@]}" "${#STEPS_SKIPPED[@]}" "${#STEPS_FAILED[@]}"

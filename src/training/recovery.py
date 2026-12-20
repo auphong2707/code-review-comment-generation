@@ -36,7 +36,7 @@ def stop_if_requested():
 
 
 # ---- allocation deadline -------------------------------------------------------
-# The PBS pool exports RCG_DEADLINE (epoch seconds when it starts checkpointing tasks)
+# The Slurm pool exports RCG_DEADLINE (epoch seconds when it starts checkpointing tasks)
 # and a per-task RCG_DEFER_FILE. A task that cannot finish an uninterruptible stage
 # (epoch evaluation, corpus metrics) before the deadline commits its state, writes the
 # marker and exits 75; the pool then parks it until the next allocation.

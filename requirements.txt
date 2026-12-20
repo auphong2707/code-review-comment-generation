@@ -1,6 +1,6 @@
-# Local environment dependencies. Install the PyTorch wheels from README.md first.
-torch==2.4.1
-# Python 3.12 ships without setuptools; DeepSpeed and PyTorch extensions import pkg_resources.
+# Python dependencies for A100-vast (dieuvh_phuc_codereview).
+# Install the server's CUDA-matched PyTorch build first (see scripts/a100/README.md),
+# then run: DS_BUILD_OPS=0 python -m pip install -r requirements.txt
 setuptools==80.9.0
 transformers==4.47.0
 tokenizers==0.21.4

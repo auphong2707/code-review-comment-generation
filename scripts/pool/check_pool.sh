@@ -11,7 +11,7 @@ mkdir -p "$scratch/bin" "$scratch/pre/admissions"
 export RCG_ROOT="$ROOT" RCG_PREFLIGHT_ROOT="$scratch/pre" RCG_POOL_ALLOW_LOCAL=1
 export RCG_POOL_NVIDIA_SMI=/bin/false RCG_POOL_GPUS=0,1 RCG_POOL_POLL=0.05 RCG_POOL_LAUNCH_GAP=0 RCG_POOL_MARGIN=1 RCG_POOL_GRACE=2
 export RCG_POOL_TASK_CMD="bash $scratch/task.sh" EVENTS="$scratch/events" FAKE="$scratch"
-unset PBS_JOBID CUDA_VISIBLE_DEVICES SLURM_JOB_ID SLURM_JOB_NAME SLURM_GPUS_ON_NODE SLURM_CPUS_PER_TASK SLURM_CPUS_ON_NODE SLURM_SUBMIT_DIR
+unset CUDA_VISIBLE_DEVICES SLURM_JOB_ID SLURM_JOB_NAME SLURM_GPUS_ON_NODE SLURM_CPUS_PER_TASK SLURM_CPUS_ON_NODE SLURM_SUBMIT_DIR
 unset RCG_A100_ATTENTION RCG_POOL_MAX_PER_GPU
 
 # Pilot peaks: training 30 GiB (cost 32, two per GPU), ICL 10, judges 5.
@@ -289,67 +289,10 @@ rc=$(RCG_POOL_SECONDS=3 run_pool)
     fail "early-signal task: rc $rc"
 grep -q 'incomplete 1 (exit 138' "$scratch/pool.out" || fail "early-signal exit not recorded as incomplete"
 
-# 11. Static partition (scripts/colab/partition.sh): a host runs only its own tasks,
-#     seeded prerequisites count as done, and work owned by other hosts is not "left".
-reset
-bash scripts/colab/partition.sh apply 1 kha-1 "$scratch/state" > /dev/null
-[[ $(run_pool) == 0 ]] || fail "partition kha-1 exit"
-want=$(bash scripts/colab/partition.sh list 1 kha-1 | sort -n | tr '\n' ' ')
-got=$(awk '$1 == "start" {print $2}' "$EVENTS" | sort -nu | tr '\n' ' ')
-[[ "$got" == "$want" ]] || fail "partition ran '$got', expected '$want'"
-grep -q "partition is complete" "$scratch/pool.out" || fail "partition completion not reported"
-# A task whose prerequisite runs on another host waits (exit 0, not 75), then runs once the
-# merged done marker appears and the markers are removed.
-reset
-mkdir -p "$scratch/state/done" "$scratch/state/external"
-for id in $(cut -f1 "$scratch/deps"); do [[ "$id" =~ ^10[4-7]$ ]] || touch "$scratch/state/done/$id"; done
-touch "$scratch/state/external/105"
-[[ $(run_pool) == 0 ]] || fail "external prerequisite: expected exit 0"
-grep -q '^start 105 ' "$EVENTS" && fail "external task 105 launched"
-grep -q '^start 107 ' "$EVENTS" && fail "107 started before its external prerequisite"
-grep -q '^start 104 ' "$EVENTS" && grep -q '^start 106 ' "$EVENTS" || fail "own sweeps not run"
-touch "$scratch/state/done/105"; bash scripts/colab/partition.sh unmark "$scratch/state" > /dev/null
-[[ $(run_pool) == 0 ]] && grep -q '^start 107 ' "$EVENTS" || fail "107 not run after merge"
-RCG_POOL_STATE="$scratch/state" bash scripts/pool/pool_status.sh > "$scratch/status.out"
-grep -qE '^group .* external$' "$scratch/status.out" || fail "status lacks external column"
-bash scripts/colab/partition.sh check > /dev/null || fail "partition table check"
-
-# 11b. Dynamic dispatch (RCG_POOL_WAIT_EXTERNAL=1): the pool stays up while a task is out on another
-#      host, re-enters it once the dispatcher removes the marker (rolling merge), then runs its
-#      dependents; a stop while waiting exits 75 (continue), never 0.
-wait_setup() {
-    reset; mkdir -p "$scratch/state/done" "$scratch/state/external"
-    for id in $(cut -f1 "$scratch/deps"); do [[ "$id" =~ ^10[4-7]$ ]] || touch "$scratch/state/done/$id"; done
-    touch "$scratch/state/external/105"
-}
 wait_for() { local i; for i in $(seq 200); do eval "$1" && return 0; sleep 0.1; done; return 1; }
-wait_setup
-( RCG_POOL_WAIT_EXTERNAL=1 RCG_POOL_EXTERNAL_POLL=0.05 run_pool > "$scratch/wait.rc" ) &
-wpid=$!
-wait_for 'grep -q "^end 104 " "$EVENTS" 2>/dev/null && grep -q "^end 106 " "$EVENTS"' || fail "wait mode: own sweeps not run"
-sleep 0.5
-kill -0 "$wpid" 2>/dev/null || fail "wait mode: pool exited while 105 was external"
-grep -qE '^start 10[57] ' "$EVENTS" && fail "wait mode: external 105 or its dependent 107 started"
-rm "$scratch/state/external/105"
-wait "$wpid"
-[[ $(cat "$scratch/wait.rc") == 0 ]] || fail "wait mode: expected exit 0 after the merge, got $(cat "$scratch/wait.rc")"
-grep -q '^start 105 ' "$EVENTS" && grep -q '^start 107 ' "$EVENTS" || fail "wait mode: 105/107 not run after the merge"
-(( $(grep -n '^end 105 .* 0$' "$EVENTS" | cut -d: -f1) < $(grep -n '^start 107 ' "$EVENTS" | cut -d: -f1) )) || fail "wait mode: 107 started before 105 ended"
-wait_setup; touch "$scratch/state/wait_external"      # the sticky file switch, no env
-( RCG_POOL_EXTERNAL_POLL=0.05 run_pool > "$scratch/wait.rc" ) &
-wpid=$!
-wait_for 'grep -q "^end 106 " "$EVENTS" 2>/dev/null' || fail "wait mode (stop): own sweeps not run"
-touch "$scratch/state/stop"; wait "$wpid"
-[[ $(cat "$scratch/wait.rc") == 75 ]] || fail "wait mode: stop while waiting must exit 75, got $(cat "$scratch/wait.rc")"
 
-wait_setup     # idle cap: only external work for RCG_POOL_EXTERNAL_MAX_IDLE -> release the GPUs (exit 0)
-[[ $(RCG_POOL_WAIT_EXTERNAL=1 RCG_POOL_EXTERNAL_POLL=0.05 RCG_POOL_EXTERNAL_MAX_IDLE=1 run_pool) == 0 ]] || fail "wait mode: idle cap must exit 0"
-grep -q "releasing the GPUs" "$scratch/pool.out" || fail "wait mode: idle release not logged"
-[[ $(cut -d' ' -f1 "$scratch/state/last_exit") == 0 ]] || fail "wait mode: idle release last_exit"
-grep -q '^start 105 ' "$EVENTS" && fail "wait mode (idle): external 105 launched"
-
-# 11c. Launch order follows $STATE/priority (scripts/pool/priority.sh): with ICL 71 and the 14B sweep
-#      104 both ready on one single-task GPU, the sweep starts first; without the file, ID order.
+# 11. Launch order follows $STATE/priority (scripts/pool/priority.sh): with ICL 71 and the 14B sweep
+#     104 both ready on one single-task GPU, the sweep starts first; without the file, ID order.
 prio_setup() {
     reset; mkdir -p "$scratch/state/done"
     for id in $(cut -f1 "$scratch/deps"); do [[ "$id" == 71 || "$id" == 104 ]] || touch "$scratch/state/done/$id"; done
@@ -361,32 +304,32 @@ prio_setup
 [[ $(RCG_POOL_GPUS=0 RCG_POOL_MAX_PER_GPU=1 run_pool) == 0 ]] || fail "no priority: exit"
 [[ $(awk '$1 == "start" {print $2; exit}' "$EVENTS") == 71 ]] || fail "no priority file: expected ID order (71 first)"
 
-# 11d. Holds go to the highest-priority waiting task: on one GPU (budget 70) with judge shards
-#      (cost 7 here -> use whole-GPU costs) the sweep 104 must not be starved by a hold chain over
-#      159, 160, 161 ... . Every task costs 40 GiB, so only one fits and each launch needs a hold.
-reset; mkdir -p "$scratch/state/done"
-for id in $(cut -f1 "$scratch/deps"); do [[ "$id" == 104 || ( "$id" -ge 159 && "$id" -le 163 ) ]] || touch "$scratch/state/done/$id"; done
+# 12. Holds go to the highest-priority waiting task: on one GPU (budget 70) with judge shards
+#     and 14B official 107 (whose prerequisite 106 finishes mid-chain), 107 must not be starved
+#     by a hold chain over 159, 160, 161 ... . Every task costs 40 GiB, so only one fits.
+reset; mkdir -p "$scratch/state/done" "$scratch/state/lease/106"
+for id in $(cut -f1 "$scratch/deps"); do [[ "$id" == 106 || "$id" == 107 || ( "$id" -ge 159 && "$id" -le 163 ) ]] || touch "$scratch/state/done/$id"; done
+echo "local-1 host 1 0" > "$scratch/state/lease/106/owner"
 for name in train_qwen25-14b_qlora_trans_review judge_llama-judge_4096; do
     cp "$scratch/pre/admissions/$name.json" "$scratch/pre/admissions/$name.json.bak"
     printf '{"admitted": true, "peak_reserved_gib": 38}\n' > "$scratch/pre/admissions/$name.json"
 done
-printf '159\n104\n160\n161\n162\n163\n' > "$scratch/state/priority"
+printf '159\n107\n160\n161\n162\n163\n' > "$scratch/state/priority"
 echo ok2 > "$scratch/mode/default"
-mkdir -p "$scratch/state/external"; touch "$scratch/state/external/104"   # becomes ready mid-chain
-( wait_for 'grep -q "^start 159 " "$EVENTS" 2>/dev/null' && sleep 0.5 && rm -f "$scratch/state/external/104" ) &
+( wait_for 'grep -q "^start 159 " "$EVENTS" 2>/dev/null' && sleep 0.5 && touch "$scratch/state/done/106" && rm -rf "$scratch/state/lease/106" ) &
 [[ $(RCG_POOL_GPUS=0 run_pool) == 0 ]] || fail "hold chain: exit"
 order=$(awk '$1 == "start" {print $2}' "$EVENTS" | tr '\n' ' ')
-# 160 already holds the GPU when 104 becomes ready; 104 must come right after it, not after 163.
-[[ "$order" == "159 160 104 161 162 163 " ]] || fail "hold chain: expected 159 160 104 161..., got '$order'"
+# 160 already holds the GPU when 107 becomes ready; 107 must come right after it, not after 163.
+[[ "$order" == "159 160 107 161 162 163 " ]] || fail "hold chain: expected 159 160 107 161..., got '$order'"
 for name in train_qwen25-14b_qlora_trans_review judge_llama-judge_4096; do
     mv "$scratch/pre/admissions/$name.json.bak" "$scratch/pre/admissions/$name.json"
 done
 rm -f "$scratch/mode/default"
 
-# 10. Status summary is read-only and reports progress and failures.
+# 13. Status summary is read-only and reports progress and failures.
 reset; mkdir -p "$scratch/state/done" "$scratch/state/failed"; touch "$scratch/state/done/1" "$scratch/state/done/2"
 echo "9.fake 3 /x/log" > "$scratch/state/failed/3"
 RCG_POOL_STATE="$scratch/state" bash scripts/pool/pool_status.sh > "$scratch/status.out"
 grep -qE '^00_07_infrastructure +1 +1 ' "$scratch/status.out" && grep -q 'FAILED 3 .* exit 3 log /x/log' "$scratch/status.out" || fail "status output"
 
-printf 'PASS: pool order/caps/packing, stop->resume, failure isolation, OOM retry, foreign GPU memory, Slurm deadline/GPUs/leases, tree kill, status, partitions, wait-external, priority, hold order\n'
+printf 'PASS: pool order/caps/packing, stop->resume, failure isolation, OOM retry, foreign GPU memory, Slurm deadline/GPUs/leases, tree kill, status, priority, hold order\n'

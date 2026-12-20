@@ -21,10 +21,9 @@ from src.training.memory_profile import A100_ATTENTION_IMPLEMENTATIONS, DEFAULT_
 
 
 def hardware_policy():
-    """The 80 GB GPU policy: GPU name, capacity window (GiB) and reserved-memory limit.
-    h100_80gb serves the Colab hosts (D-076); the A100 server keeps the default."""
+    """A100-vast 80 GB GPU policy: GPU name, capacity window (GiB), and reserved-memory limit."""
     target = os.environ.get("RCG_TARGET_GPU", "a100_80gb")
-    policies = {"a100_80gb": ("A100", 79, 81, 76), "h100_80gb": ("H100", 79, 81, 76)}
+    policies = {"a100_80gb": ("A100", 79, 81, 76)}
     if target not in policies:
         raise ValueError(f"Unsupported RCG_TARGET_GPU: {target}")
     return policies[target]
@@ -52,7 +51,9 @@ def environment_identity():
 
 
 def runtime_digest():
-    files = sorted((ROOT / "src").rglob("*.py")) + sorted((ROOT / "tools").rglob("*.py"))
+    src_files = [p for p in sorted((ROOT / "src").rglob("*.py")) if "tests" not in p.parts]
+    tool_files = [ROOT / "tools/a100_preflight.py", ROOT / "tools/a100_inference_probe.py"]
+    files = src_files + [p for p in tool_files if p.is_file()]
     return fingerprint({"files": {str(p.relative_to(ROOT)): file_digest(p) for p in files},
                         "environment": environment_identity()})
 

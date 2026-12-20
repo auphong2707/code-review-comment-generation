@@ -1,27 +1,27 @@
 #!/usr/bin/env bash
 # =====================================================================================
-# Revision campaign on Spartan HPC (University of Melbourne, Slurm): the single job file.
-# Setup (environment, inputs, .env): scripts/a100/README.md. From the repository root:
+# Revision campaign on A100-vast (Slurm, A100 80GB): the single job file.
+# Setup (environment, HF sync, .env): scripts/a100/README.md. From the repository root:
 #
-#   bash scripts/a100/revision.slurm                     submit with 2 x A100 80GB (default)
+#   bash scripts/a100/revision.slurm                     submit with 1 x A100 80GB (default)
 #   bash scripts/a100/revision.slurm --gpus 1|2|3|4      submit with that many A100s (or RCG_A100_GPUS=N)
 #        [--mem-gb N] [--time D-HH:MM:SS] [--preview]       host RAM (default 32 GB/GPU), walltime
 #                                                           (default 7-00:00:00); --preview prints only
 #   bash scripts/a100/revision.slurm --hf-sync-only      section 2 on the login node (no GPU)
 #   bash scripts/a100/revision.slurm --status            per-section progress (read-only)
-#   sbatch scripts/a100/revision.slurm                   also works (2 GPUs; the output
-#                                                           directory assets/logs/spartan must exist)
+#   sbatch scripts/a100/revision.slurm                   also works (1 GPU; the output
+#                                                           directory assets/logs/a100/jobs must exist)
 #
 # Activate dieuvh_phuc_codereview or set RCG_PYTHON to an absolute interpreter path. Optional:
-# RCG_SPARTAN_ACCOUNT (project, e.g. punim1234 -> --account), RCG_MODULES (modules to load
+# RCG_A100_ACCOUNT (Slurm account -> --account), RCG_MODULES (modules to load
 # in the job), HF_TOKEN in .env (auto-push), RCG_HF_SYNC=0 (no download: compute node offline).
-# RCG_SPARTAN_PARTITION selects a partition. By default Slurm selects it.
+# RCG_A100_PARTITION selects a partition. By default Slurm selects it.
 # HF_VENV overrides the Hugging Face virtualenv ($HOME/.cache/rcg-hf-cli).
-# Stop the campaign: touch assets/results/revision-a100-native/.pool/stop (drains, no resubmit).
+# Stop the campaign: touch assets/results/revision-a100-{eager,native}/.pool/stop (matching RCG_A100_ATTENTION).
 #
 # The job runs six sections. Each one prints a start/end banner (time, exit code,
-# duration) here in assets/logs/spartan/dieuvh_phuc_codereview-<jobid>.out and writes its own log to
-# assets/logs/spartan/<jobid>/NN-<section>.log:
+# duration) in assets/logs/a100/jobs/dieuvh_phuc_codereview-<jobid>.out and writes its own log to
+# assets/logs/a100/jobs/<jobid>/NN-<section>.log:
 #   01 environment  modules, interpreter, torch, allocated GPUs (1-4 x A100 80GB)
 #   02 hf-status    download finished results missing here from the public HF dataset,
 #                   then report done/missing per section (campaigns A-D, judges, pool)
@@ -35,11 +35,11 @@
 #SBATCH --job-name=dieuvh_phuc_codereview
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --gres=gpu:2
-#SBATCH --cpus-per-task=16
-#SBATCH --mem=64G
+#SBATCH --gres=gpu:1
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=32G
 #SBATCH --time=7-00:00:00
-#SBATCH --output=assets/logs/spartan/%x-%j.out
+#SBATCH --output=assets/logs/a100/jobs/%x-%j.out
 set -uo pipefail
 
 JOB_NAME=dieuvh_phuc_codereview
@@ -62,8 +62,8 @@ JUDGES="${RCG_JUDGE_ROOT:-$ROOT/assets/results/$ROOT_TAG-judges}"
 export RCG_RESULTS_ROOT="$RESULTS" RCG_JUDGE_ROOT="$JUDGES" \
        RCG_PREFLIGHT_ROOT="${RCG_PREFLIGHT_ROOT:-$ROOT/assets/results/$ROOT_TAG-preflight}"
 STATE="${RCG_POOL_STATE:-$RESULTS/.pool}"
-LOG_ROOT="${RCG_SPARTAN_LOG_ROOT:-$ROOT/assets/logs/spartan}"   # this file's .out and section logs
-TASK_LOGS="${RCG_LOG_ROOT:-$ROOT/assets/logs/a100}"           # task and pool logs (common.sh, pool.sh)
+LOG_ROOT="${RCG_A100_LOG_ROOT:-$ROOT/assets/logs/a100/jobs}"   # this file's .out and section logs
+TASK_LOGS="${RCG_LOG_ROOT:-$ROOT/assets/logs/a100}"            # task and pool logs (common.sh, pool.sh)
 HF_REPO="${RCG_HF_REPO:-PhucInAI/code-review-comment-generation}"
 hf_venv="${HF_VENV:-$HOME/.cache/rcg-hf-cli}"
 hf_python=""
@@ -71,9 +71,9 @@ if [[ -x "$hf_venv/bin/python" && -f "$hf_venv/bin/hf" ]]; then
     hf_python="$hf_venv/bin/python"
 fi
 SBATCH="${RCG_SBATCH:-sbatch}" SQUEUE="${RCG_SQUEUE:-squeue}" NVSMI="${RCG_NVIDIA_SMI:-nvidia-smi}"
-PROGRESS_EVERY="${RCG_SPARTAN_PROGRESS_EVERY:-1800}"
-PUSH_EVERY="${RCG_SPARTAN_PUSH_EVERY:-1200}"
-POLL="${RCG_SPARTAN_POLL:-60}"
+PROGRESS_EVERY="${RCG_A100_PROGRESS_EVERY:-1800}"
+PUSH_EVERY="${RCG_A100_PUSH_EVERY:-1200}"
+POLL="${RCG_A100_POLL:-60}"
 
 # HF scope, as repository-relative paths (the dataset mirrors the repository layout).
 relative() { [[ "$1" == "$ROOT"/* ]] || { echo "$1 is outside $ROOT; the HF mirror needs repository paths" >&2; return 1; }
@@ -109,10 +109,10 @@ submit() {    # submit <preview|submit|continue> ; uses GPUS MEM_GB WALLTIME
     local args=("$SBATCH" --job-name="$JOB_NAME" --nodes=1 --ntasks=1
         --gres="gpu:$GPUS" --cpus-per-task=$((CPUS_PER_GPU * GPUS)) --mem="${MEM_GB}G" --time="$WALLTIME"
         --chdir="$ROOT" --output="$LOG_ROOT/%x-%j.out"
-        --export="ALL,RCG_ROOT=$ROOT,RCG_PYTHON=$RCG_PYTHON,RCG_SPARTAN_MEM_GB=$MEM_GB,RCG_SPARTAN_TIME=$WALLTIME")
-    [[ -z "${RCG_SPARTAN_PARTITION:-}" ]] || args+=(--partition="$RCG_SPARTAN_PARTITION")
-    if [[ -n "${RCG_SPARTAN_ACCOUNT:-}" ]]; then args+=(--account="$RCG_SPARTAN_ACCOUNT")
-    elif [[ "$mode" != continue ]]; then echo "note: RCG_SPARTAN_ACCOUNT unset; Slurm uses your default project" >&2; fi
+        --export="ALL,RCG_ROOT=$ROOT,RCG_PYTHON=$RCG_PYTHON,RCG_A100_MEM_GB=$MEM_GB,RCG_A100_TIME=$WALLTIME")
+    [[ -z "${RCG_A100_PARTITION:-}" ]] || args+=(--partition="$RCG_A100_PARTITION")
+    if [[ -n "${RCG_A100_ACCOUNT:-}" ]]; then args+=(--account="$RCG_A100_ACCOUNT")
+    elif [[ "$mode" != continue ]]; then echo "note: RCG_A100_ACCOUNT unset; Slurm uses your default project" >&2; fi
     [[ "$mode" != continue ]] || args+=(--dependency="afterany:$SLURM_JOB_ID")
     args+=("$SELF")
     if [[ "$mode" == preview ]]; then printf '%q ' "${args[@]}"; printf '\n'; return 0; fi
@@ -148,7 +148,7 @@ section() {
 
 sec_environment() {
     echo "job ${SLURM_JOB_ID:-} on ${SLURMD_NODENAME:-$(hostname)} partition ${SLURM_JOB_PARTITION:-?}" \
-         "cpus ${SLURM_CPUS_PER_TASK:-?} mem ${RCG_SPARTAN_MEM_GB:-?}G time ${RCG_SPARTAN_TIME:-?}"
+         "cpus ${SLURM_CPUS_PER_TASK:-?} mem ${RCG_A100_MEM_GB:-?}G time ${RCG_A100_TIME:-?}"
     echo "repository $ROOT ($(cat SOURCE_COMMIT 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo 'no commit info'))"
     if [[ -n "${RCG_MODULES:-}" ]]; then
         type module >/dev/null 2>&1 || { echo "RCG_MODULES set but the module command is unavailable" >&2; return 2; }
@@ -305,8 +305,8 @@ POOL_RC="" TERMINATED=0 CONTINUATION="not needed"
 continue_campaign() {
     if (( TERMINATED )); then CONTINUATION="not submitted: the job was terminated (scancel)"
     elif [[ -e "$STATE/stop" ]]; then CONTINUATION="not submitted: stop file present"
-    elif [[ "${RCG_SPARTAN_RESUBMIT:-1}" != 1 ]]; then CONTINUATION="not submitted: RCG_SPARTAN_RESUBMIT=0"
-    elif out=$(GPUS="$SLURM_GPUS_ON_NODE" MEM_GB="${RCG_SPARTAN_MEM_GB:-}" WALLTIME="${RCG_SPARTAN_TIME:-7-00:00:00}" \
+    elif [[ "${RCG_A100_RESUBMIT:-1}" != 1 ]]; then CONTINUATION="not submitted: RCG_A100_RESUBMIT=0"
+    elif out=$(GPUS="$SLURM_GPUS_ON_NODE" MEM_GB="${RCG_A100_MEM_GB:-}" WALLTIME="${RCG_A100_TIME:-7-00:00:00}" \
                   submit continue 2>&1); then CONTINUATION="submitted: $out"
     else CONTINUATION="FAILED ($out); run: bash scripts/a100/revision.slurm --gpus $SLURM_GPUS_ON_NODE"; fi
     echo "continuation $CONTINUATION"
@@ -314,7 +314,7 @@ continue_campaign() {
 sec_campaign() {
     local pool_pid push_pid="" last_push=$((SECONDS - PUSH_EVERY)) pushed_done last_report=$SECONDS done_now
     local pool_cmd=(bash "$ROOT/scripts/pool/pool.sh")
-    [[ -z "${RCG_SPARTAN_POOL_CMD:-}" ]] || read -ra pool_cmd <<< "$RCG_SPARTAN_POOL_CMD"     # tests
+    [[ -z "${RCG_A100_POOL_CMD:-}" ]] || read -ra pool_cmd <<< "$RCG_A100_POOL_CMD"     # tests
     pushed_done=$(done_count)
     # The pool logs to 04-campaign-pool.log; the section log and .out get the progress tables.
     pool_pid=""     # set before the trap so a TERM during the launch still checkpoints
@@ -390,7 +390,7 @@ if [[ -n "${SLURM_JOB_ID:-}" && "${SLURM_JOB_NAME:-}" == "$JOB_NAME" ]]; then
     (( $# == 0 )) || { echo "The job takes no arguments; use the launcher options when submitting" >&2; exit 2; }
     run_job
 fi
-mode=submit GPUS="${RCG_A100_GPUS:-2}" MEM_GB="" WALLTIME=7-00:00:00
+mode=submit GPUS="${RCG_A100_GPUS:-1}" MEM_GB="" WALLTIME=7-00:00:00
 while (( $# )); do
     case "$1" in
         --gpus) [[ $# -ge 2 ]] || usage; GPUS="$2"; shift 2 ;;

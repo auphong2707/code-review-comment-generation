@@ -20,7 +20,7 @@ check_judge_inputs() {
     done
     if (( ${#missing[@]} )); then
         printf 'Missing judge input: %s\n' "${missing[@]}" >&2
-        echo "Fetch with: bash scripts/pool/fetch_judge_models.sh (Spartan login node)" >&2
+        echo "Fetch with: bash scripts/pool/fetch_judge_models.sh (A100-vast login node)" >&2
         return 2
     fi
 }

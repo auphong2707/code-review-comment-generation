@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Download missing LLM-judge weights into assets/models/llm-judge/. Run on the Spartan
+# Download missing LLM-judge weights into assets/models/llm-judge/. Run on the A100-vast
 # login node (it has internet) from the repository root:
 #   bash scripts/pool/fetch_judge_models.sh
 # Reads HF_TOKEN from .env. Llama-3.1-8B-Instruct is gated: the HF account must be

@@ -13,15 +13,15 @@ touch "$R/src/train.py" "$R/assets/data/Trans_Review/train.jsonl" "$R/assets/dat
 echo '[1]' > "$R/paper/generated/cr_judge_subset.json"
 export FAKE="$scratch" RCG_ROOT="$R" RCG_PYTHON="$B/python" RCG_SBATCH="$B/sbatch" RCG_SQUEUE="$B/squeue"
 export RCG_NVIDIA_SMI="$B/nvidia-smi" RCG_SKIP_INPUT_CHECK=1 HF_HOME="$scratch/hf-home"
-export RCG_SPARTAN_POOL_CMD="bash $B/pool" RCG_SPARTAN_POLL=0.2 RCG_SPARTAN_PUSH_EVERY=0 RCG_SPARTAN_PROGRESS_EVERY=0
-unset SLURM_JOB_ID SLURM_JOB_NAME SLURM_GPUS_ON_NODE SLURM_CPUS_PER_TASK SLURM_CPUS_ON_NODE SLURM_SUBMIT_DIR PBS_JOBID CUDA_VISIBLE_DEVICES RCG_SPARTAN_ACCOUNT HF_TOKEN RCG_HF_SYNC
-unset RCG_HF RCG_SPARTAN_PARTITION
+export RCG_A100_POOL_CMD="bash $B/pool" RCG_A100_POLL=0.2 RCG_A100_PUSH_EVERY=0 RCG_A100_PROGRESS_EVERY=0
+unset SLURM_JOB_ID SLURM_JOB_NAME SLURM_GPUS_ON_NODE SLURM_CPUS_PER_TASK SLURM_CPUS_ON_NODE SLURM_SUBMIT_DIR CUDA_VISIBLE_DEVICES RCG_A100_ACCOUNT HF_TOKEN RCG_HF_SYNC
+unset RCG_HF RCG_A100_PARTITION
 export HOME="$scratch/home" HF_VENV="$scratch/missing-hf-venv"
 hf_venv="$HOME/.cache/rcg-hf-cli"
 mkdir -p "$hf_venv/bin"
 JOB="$R/scripts/a100/revision.slurm"
 STATE="$R/assets/results/revision-a100-native/.pool"
-LOGS="$R/assets/logs/spartan"
+LOGS="$R/assets/logs/a100/jobs"
 
 cat > "$B/sbatch" <<'EOF'
 #!/usr/bin/env bash
@@ -95,7 +95,7 @@ job() {     # run the file as the Slurm batch script of job 900 with $1 GPUs
 
 bash -n "$JOB" || fail "syntax"
 
-# 1. Launcher: 1-4 A100s (default 2), CPUs and RAM per GPU, partition, walltime, account.
+# 1. Launcher: 1-4 A100s (default 1), CPUs and RAM per GPU, partition, walltime, account.
 reset
 for g in 1 2 4; do
     line=$(bash "$JOB" --gpus "$g" --preview 2>/dev/null)
@@ -103,14 +103,14 @@ for g in 1 2 4; do
         fail "preview for $g GPUs: $line"
 done
 line=$(bash "$JOB" --preview 2>/dev/null)
-[[ "$line" == *"--gres=gpu:2 --cpus-per-task=16 --mem=64G "* && "$line" != *--partition=* && "$line" == *"--time=7-00:00:00 "* &&
+[[ "$line" == *"--gres=gpu:1 --cpus-per-task=8 --mem=32G "* && "$line" != *--partition=* && "$line" == *"--time=7-00:00:00 "* &&
    "$line" == *"--job-name=dieuvh_phuc_codereview "* && "$line" == *"RCG_PYTHON=$B/python"* && "$line" == *" $JOB "* ]] || fail "default preview: $line"
 line=$(env -u RCG_PYTHON CONDA_DEFAULT_ENV=dieuvh_phuc_codereview CONDA_PREFIX="$scratch" bash "$JOB" --preview 2>/dev/null)
 [[ "$line" == *"RCG_PYTHON=$B/python"* ]] || fail "active Conda interpreter: $line"
-[[ "$line" != *--account* ]] || fail "account without RCG_SPARTAN_ACCOUNT"
-RCG_A100_GPUS=1 bash "$JOB" --preview 2>/dev/null | grep -q -- '--gres=gpu:1 --cpus-per-task=8 --mem=32G ' || fail "RCG_A100_GPUS=1"
-RCG_SPARTAN_ACCOUNT=punim0001 bash "$JOB" --preview 2>/dev/null | grep -q -- '--account=punim0001' || fail "account flag"
-RCG_SPARTAN_PARTITION=site-gpu bash "$JOB" --preview 2>/dev/null | grep -q -- '--partition=site-gpu' || fail "partition override"
+[[ "$line" != *--account* ]] || fail "account without RCG_A100_ACCOUNT"
+RCG_A100_GPUS=2 bash "$JOB" --preview 2>/dev/null | grep -q -- '--gres=gpu:2 --cpus-per-task=16 --mem=64G ' || fail "RCG_A100_GPUS=2"
+RCG_A100_ACCOUNT=proj0001 bash "$JOB" --preview 2>/dev/null | grep -q -- '--account=proj0001' || fail "account flag"
+RCG_A100_PARTITION=site-gpu bash "$JOB" --preview 2>/dev/null | grep -q -- '--partition=site-gpu' || fail "partition override"
 if grep -q '^#SBATCH .*--partition' "$JOB"; then fail "direct sbatch sets a partition"; fi
 bash "$JOB" --gpus 3 --mem-gb 200 --time 2-12:00:00 --preview 2>/dev/null | grep -q -- '--mem=200G --time=2-12:00:00' || fail "overrides"
 for bad in "--gpus 0" "--gpus 5" "--gpus x" "--mem-gb 999" "--time 8-00:00:00" "--time 12" "--bogus"; do
@@ -164,7 +164,7 @@ grep -q 'pool exit 0' "$scratch/out" && grep -q 'Campaign complete.' "$scratch/o
 [[ $(grep -cx sync "$scratch/hf-venv-calls") == 1 && $(grep -cx upload "$scratch/hf-venv-calls") == $(calls hf-calls) ]] || fail "default isolated HF virtualenv"
 call=$(tail -1 "$scratch/hf-calls")
 [[ "$call" == "upload-large-folder PhucInAI/code-review-comment-generation $R --repo-type dataset --include "* ]] || fail "push call: $call"
-[[ "$call" == *"assets/logs/spartan/*"* && "$call" == *"--exclude */checkpoint-* */.pool/* *.lock"* && "$call" != *--private* ]] ||
+[[ "$call" == *"assets/logs/a100/jobs/*"* && "$call" == *"--exclude */checkpoint-* */.pool/* *.lock"* && "$call" != *--private* ]] ||
     fail "push scope: $call"
 grep -q 'auto-push started' "$scratch/out" || fail "auto-push not reported"
 [[ $(calls sbatch-calls) == 0 ]] || fail "finished campaign resubmitted"
@@ -190,7 +190,7 @@ reset; echo 1 > "$scratch/sync-rc"
 # 7. Work left at the walltime: the job resubmits itself (same GPUs, after this job,
 #    without leaking its own Slurm variables); not with a stop file.
 reset; echo 75 > "$scratch/pool-rc"; for i in 0 1 2; do echo "$i, NVIDIA A100-SXM4-80GB, 81920"; done > "$scratch/gpus"
-[[ $(job 3 RCG_SPARTAN_MEM_GB=96 RCG_SPARTAN_TIME=7-00:00:00 RCG_SPARTAN_PARTITION=site-gpu) == 75 ]] || fail "work-left exit"
+[[ $(job 3 RCG_A100_MEM_GB=96 RCG_A100_TIME=7-00:00:00 RCG_A100_PARTITION=site-gpu) == 75 ]] || fail "work-left exit"
 [[ $(calls sbatch-calls) == 1 ]] || fail "continuation not submitted"
 grep -q -- '--gres=gpu:3 --cpus-per-task=24 --mem=96G --time=7-00:00:00' "$scratch/sbatch-calls" &&
     grep -q -- '--partition=site-gpu' "$scratch/sbatch-calls" &&

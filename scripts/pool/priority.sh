@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Longest-first launch order for the 226-task inventory (dynamic dispatch, D-079). Bash only.
+# Longest-first launch order for the 226-task inventory on A100-vast. Bash only.
 #   priority.sh        one task ID per line, highest priority first
-# The A100 pool reads it from $STATE/priority (pool.sh) and the local Colab dispatcher uses it,
+# The A100 pool reads it from $STATE/priority (pool.sh),
 # so every GPU takes the critical path first and the long tasks before the short ones:
 #   gates/prepare/summaries (CPU, run the moment their inputs exist) -> 14B sweeps -> 14B official
 #   -> ICL by model and shot count, longest first -> llama judge shards -> qwen judge shards.
