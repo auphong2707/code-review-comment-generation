@@ -9,7 +9,7 @@ block is the intended workflow):
 
     python tools/revision_judge_jobs.py --out assets/models/llm-as-judge/jobs_revision.json
 
-Expected layout (created by scripts/slurm/*.sbatch):
+Expected layout (created by scripts/campaigns/*.sh):
 
     assets/results/revision/<ds>/<stem>_official_<lr>[_seed<n>]/complete_results.json
     assets/results/revision/<ds>/sweeps/<stem>_<id>/...          (skipped unless --include-sweeps)

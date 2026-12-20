@@ -1,19 +1,7 @@
 #!/usr/bin/env bash
-#SBATCH --job-name=rcg_phase_12
-#SBATCH --ntasks=1
-#SBATCH --cpus-per-task=8
-#SBATCH --mem=64G
-#SBATCH --gres=gpu:1
-#SBATCH --time=72:00:00
-#SBATCH --signal=B:USR1@600
-#SBATCH --requeue
-#SBATCH --output=assets/logs/slurm/%x-%j.out
-#SBATCH --error=assets/logs/slurm/%x-%j.err
-# Submit from repository root, selecting the site's A100 80GB partition/GRES.
-# Manual resubmission of this SAME file recovers committed progress. No automatic requeue.
+# Campaign A — TransReview seed replicates (run via scripts/pool/run_chunk.sh on A100-vast).
 RCG_PHASE=12
-source "${RCG_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}/scripts/slurm/common.sh"
-
+source "${RCG_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}/scripts/campaigns/common.sh"
 
 WANDB_TAGS="${WANDB_TAGS:-campaignA}"
 RUN_P0="${RUN_P0:-1}"
@@ -30,7 +18,6 @@ A_7B_METHODS="${A_7B_METHODS:-lora}"
 if [[ "$RUN_P0" == "1" ]]; then
     banner "campaign A / P0 — TransReview seed replicates (order: seq2seq, 0.5B, 7B)"
 
-    # "<model> <method> <paper LR>" — the LRs the paper reports for TransReview
     REPLICATES=(
         "codet5      ia3   0.0001"
         "codet5      lora  0.001"
@@ -51,8 +38,6 @@ if [[ "$RUN_P0" == "1" ]]; then
         "qwen15      lora  5e-05"
         "qwen15      qlora 5e-05"
     )
-    # seed-major would leave a half-finished replicate set if the wall clock hits;
-    # config-major keeps every finished config complete for both seeds.
     for row in "${REPLICATES[@]}"; do
         read -r model method lr <<<"$row"
         if [[ "$model" == qwen25 || "$model" == qwen15 ]] && [[ " $A_7B_METHODS " != *" $method "* ]]; then
@@ -66,12 +51,11 @@ if [[ "$RUN_P0" == "1" ]]; then
 fi
 
 # ===========================================================================
-# P1 — HP transfer: does the subset-sweep LR win on full data? (10 commands, all new outputs)
+# P1 — HP transfer: full-data LR grid for two representative configs (optional)
 # ===========================================================================
 if [[ "$RUN_P1" == "1" ]]; then
     banner "campaign A / P1 — full-data LR grid for two representative configs"
 
-    # Ten full-data grid commands at the default seed.
     for lr in 1e-05 5e-05 0.0001 0.0005 0.001; do
         train_official "a_p1_hp_codet5_lora_$lr" trans_review codet5 lora "$lr"
     done
@@ -79,6 +63,5 @@ if [[ "$RUN_P1" == "1" ]]; then
         train_official "a_p1_hp_qwen05b_lora_$lr" trans_review qwen25-0.5b lora "$lr"
     done
 fi
-
 
 finish_report

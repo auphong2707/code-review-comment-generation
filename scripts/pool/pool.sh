@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Parallel revision pool: runs the chunks.sh inventory in dependency order inside one
+# Parallel revision pool on A100-vast: runs the chunks.sh inventory in dependency order inside one
 # Slurm allocation (scripts/a100/revision.slurm), packing tasks onto its GPUs by measured
-# pilot memory. Each task is the unchanged `run_chunk.sh --body` command with exactly one
+# pilot memory. Each task runs `scripts/pool/run_chunk.sh` with exactly one
 # visible GPU. Before the walltime it checkpoints every task (USR1, exit 75) and leaves the
 # rest for the next job; state lives on the shared filesystem so any later job continues.
 # Exit: 0 all done, 75 work remains, 1 only failed/blocked work remains.
@@ -17,21 +17,18 @@ fi
 [[ -n "${SLURM_JOB_ID:-}" || "${RCG_POOL_ALLOW_LOCAL:-0}" == 1 ]] || {
     echo "Run the pool inside a Slurm job (scripts/a100/revision.slurm); DRY=1 previews" >&2; exit 2; }
 
-ROOT_TAG=a100-native; [[ "${RCG_A100_ATTENTION:-sdpa}" != eager ]] || ROOT_TAG=a100-eager  # D-070
-STATE="${RCG_POOL_STATE:-${RCG_RESULTS_ROOT:-$ROOT/assets/results/revision-$ROOT_TAG}/.pool}"
-ADMISSIONS="${RCG_PREFLIGHT_ROOT:-$ROOT/assets/results/$ROOT_TAG-preflight}/admissions"
+STATE="${RCG_POOL_STATE:-${RCG_RESULTS_ROOT:-$ROOT/assets/results/revision-a100-eager}/.pool}"
+ADMISSIONS="${RCG_PREFLIGHT_ROOT:-$ROOT/assets/results/a100-eager-preflight}/admissions"
 JOB="${SLURM_JOB_ID:-local-$$}"
 LOGS="${RCG_POOL_LOG_ROOT:-$ROOT/assets/logs/a100/pool}/${JOB%%.*}"
 BUDGET="${RCG_POOL_BUDGET_GIB:-70}"          # of 80 GiB; admission policy caps a task at 76
 CONTEXT="${RCG_POOL_CONTEXT_GIB:-2}"         # CUDA context + allocator slack per process
-default_max_per_gpu=4
-[[ "${RCG_A100_ATTENTION:-sdpa}" != eager ]] || default_max_per_gpu=1
-MAX_PER_GPU="${RCG_POOL_MAX_PER_GPU:-$default_max_per_gpu}"
+MAX_PER_GPU="${RCG_POOL_MAX_PER_GPU:-1}"     # A100-vast eager policy defaults to 1 active task/GPU
 LAUNCH_GAP="${RCG_POOL_LAUNCH_GAP:-30}"      # stagger model loads (host RAM, NFS)
 POLL="${RCG_POOL_POLL:-15}"
 MARGIN="${RCG_POOL_MARGIN:-1800}"            # stop launching/checkpoint this long before walltime
 GRACE="${RCG_POOL_GRACE:-1200}"              # wait this long for tasks to commit checkpoints
-TASK_CMD="${RCG_POOL_TASK_CMD:-bash scripts/pool/run_chunk.sh --body}"
+TASK_CMD="${RCG_POOL_TASK_CMD:-bash scripts/pool/run_chunk.sh}"
 SQUEUE="${RCG_SQUEUE:-squeue}" SACCT="${RCG_SACCT:-sacct}"
 mkdir -p "$STATE"/{done,failed,lease,exclusive,defer} "$LOGS"
 log() { printf '%s pool %s: %s\n' "$(date '+%F %T')" "${JOB%%.*}" "$*"; }
@@ -242,7 +239,7 @@ launch() {
     rm -f "$STATE/defer/$id"
     env CUDA_VISIBLE_DEVICES="$gpu" OMP_NUM_THREADS="$THREADS" MKL_NUM_THREADS="$THREADS" \
         RCG_DEADLINE="$DEADLINE" RCG_DEFER_FILE="$STATE/defer/$id" \
-        RCG_PBS_CHUNK="$id" $TASK_CMD > "$logf" 2>&1 &
+        RCG_POOL_CHUNK="$id" $TASK_CMD > "$logf" 2>&1 &
     PID_OF["$id"]=$!; GPU_OF["$id"]="$gpu"; COST_OF["$id"]="$cost"; ATTEMPT_LOG["$id"]="$logf"
     FOREIGN_AT["$id"]="${FOREIGN[$gpu]}"
     GPU_USED["$gpu"]=$(( GPU_USED[$gpu] + cost )); GPU_FREE["$gpu"]=$(( GPU_FREE[$gpu] - cost ))
@@ -310,7 +307,7 @@ reclaim_stale
 log "gpus=${GPUS[*]} budget=${BUDGET}GiB max/gpu=$MAX_PER_GPU threads=$THREADS stop_at=$(date -d "@$DEADLINE" '+%F %T' 2>/dev/null || echo "$DEADLINE")"
 last_launch=0
 while true; do
-    # A signal (qdel/qsig) may already have hit the tasks too: treat their exits as
+    # A signal (scancel / SIGTERM) may already have hit the tasks too: treat their exits as
     # shutdown, not as crashes to retry exclusively.
     (( STOP )) && STOPPING=1
     reap

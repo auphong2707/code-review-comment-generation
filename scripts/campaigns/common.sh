@@ -1,44 +1,28 @@
 #!/usr/bin/env bash
-# Shared server runtime. Plain DRY=1 previews need only Bash (RCG_JSON=0).
+# Shared A100-vast campaign runtime sourced by scripts/campaigns/*.sh and scripts/pool/split_work.sh.
+# Plain DRY=1 previews need only Bash (RCG_JSON=0).
 set -euo pipefail
 ROOT_DIR="${RCG_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}"
 cd "$ROOT_DIR"
-[[ -f src/train.py ]] || { echo "Submit from repository root or set RCG_ROOT" >&2; exit 2; }
+[[ -f src/train.py ]] || { echo "Run from repository root or set RCG_ROOT" >&2; exit 2; }
 DRY="${DRY:-0}"
 PYTHON="${RCG_PYTHON:-python}"
 export RCG_TARGET_GPU="${RCG_TARGET_GPU:-a100_80gb}"
-A100_ATTENTION="${RCG_A100_ATTENTION:-sdpa}"
-case "$A100_ATTENTION" in
-    sdpa|eager) ;;
-    *) echo "RCG_A100_ATTENTION must be sdpa or eager" >&2; exit 2 ;;
-esac
-# Eager runs cannot adopt the flash-attention results synced into the native roots (D-070).
-if [[ "$A100_ATTENTION" == eager ]]; then ROOT_TAG=a100-eager; else ROOT_TAG=a100-native; fi
-REVISION_ROOT="${RCG_RESULTS_ROOT:-$ROOT_DIR/assets/results/revision-$ROOT_TAG}"
-PREFLIGHT_ROOT="${RCG_PREFLIGHT_ROOT:-$ROOT_DIR/assets/results/$ROOT_TAG-preflight}"
-# A100 profile generation batches: training validation/test generation (GEN_BS), ICL
-# (ICL_BS, 2,048-token prompts) and judges (JUDGE_BS rows per call) must pass
-# matching pilots. Smaller for CodeQwen1.5 (full multi-head KV cache). A run's
-# batch is part of its identity: never change it for a model whose runs have started.
+export RCG_DATASET_SERIAL="${RCG_DATASET_SERIAL:-1}"
+A100_ATTENTION="eager"
+REVISION_ROOT="${RCG_RESULTS_ROOT:-$ROOT_DIR/assets/results/revision-a100-eager}"
+PREFLIGHT_ROOT="${RCG_PREFLIGHT_ROOT:-$ROOT_DIR/assets/results/a100-eager-preflight}"
+
+# A100-vast batch sizes: training validation/test generation (GEN_BS), ICL (ICL_BS,
+# 2,048-token prompts under eager attention), and judges (JUDGE_BS=2 rows per call).
+# Batch size is part of each run's identity: never change it for started runs.
 declare -A GEN_BS=([codet5]=32 [plbart]=32 [qwen25-0.5b]=64 [qwen25]=16 [qwen15]=8 [qwen25-14b]=16)
-declare -A ICL_BS=([qwen25-0.5b]=64 [qwen25]=16 [qwen15]=8)
-JUDGE_BS=16
-# Qwen judge token budget per row (D-082). Eager batch 2 admits one row of 2x this budget:
-# 4096 gave 8192, below the 11.6-11.8k-token CodeReviewer test row 6923 (its 12,000-char
-# truncated diff) that every CR ICL job contains. Not part of any cache key.
-QWEN_JUDGE_TOKENS="${QWEN_JUDGE_MAX_INPUT_TOKENS:-${JUDGE_MAX_INPUT_TOKENS:-4096}}"
-if [[ "$A100_ATTENTION" == eager ]]; then
-    # Eager attention materializes batch x 3 beams x heads x 2048^2 FP32 scores at
-    # prefill: 42 GiB at the old 0.5B batch of 64 (the observed OOM), ~5 GiB at 8.
-    # Estimated peaks: 0.5B@16 ~30 GiB, Qwen2.5 7B@8 ~45 GiB, CodeQwen1.5 7B@4
-    # ~45 GiB (full multi-head KV cache), all under the 76 GiB admission gate.
-    ICL_BS=([qwen25-0.5b]=16 [qwen25]=8 [qwen15]=4)
-    # Older PyTorch also makes the judges use eager attention. Batch 2 qualifies
-    # two 4096-token rows and a single 8192-token row at the default token budget.
-    JUDGE_BS=2
-    # 6144 x 2 = 12,288-token single rows (> 11,845, the longest qwen-revision prompt).
-    QWEN_JUDGE_TOKENS="${QWEN_JUDGE_MAX_INPUT_TOKENS:-6144}"
-fi
+declare -A ICL_BS=([qwen25-0.5b]=16 [qwen25]=8 [qwen15]=4)
+JUDGE_BS=2
+# Eager batch 2 admits single rows up to 2 x QWEN_JUDGE_TOKENS (6144 x 2 = 12,288 tokens,
+# covering the 11,845-token CodeReviewer diff row 6923; D-082).
+QWEN_JUDGE_TOKENS="${QWEN_JUDGE_MAX_INPUT_TOKENS:-6144}"
+
 CR_SUBSET="paper/generated/cr_judge_subset.json"
 JOB_TAG="${RCG_PHASE:-${SLURM_JOB_NAME:-local}}"
 LOG_ROOT="${RCG_LOG_ROOT:-$ROOT_DIR/assets/logs/a100}/$JOB_TAG"
@@ -48,25 +32,13 @@ STEPS_OK=(); STEPS_FAILED=(); STEPS_SKIPPED=()
 STOP_REQUESTED=0
 ACTIVE_PID=""
 CHUNK_STEPS=0
-if [[ -n "${RCG_PBS_STEP:-}" ]]; then
+
+if [[ -n "${RCG_POOL_STEP:-}" ]]; then
     [[ -z "${ONLY:-}${SKIP:-}" ]] || { echo "Do not combine a single-step chunk with ONLY/SKIP" >&2; exit 2; }
 fi
 if [[ "$DRY" != 1 ]]; then
-    [[ -n "${SLURM_JOB_ID:-}" ]] || { echo "Run real jobs via Slurm on A100-vast; use DRY=1 locally." >&2; exit 2; }
-    if [[ -n "${RCG_CONDA_ENV:-}" ]]; then
-        source "${CONDA_SH:?Set CONDA_SH when selecting RCG_CONDA_ENV}"
-        set +u; conda activate "$RCG_CONDA_ENV"; set -u
-    fi
-    "$PYTHON" -c '
-from tools.a100_preflight import require_gpu
-import sys
-
-require_gpu()
-if sys.argv[1] == "sdpa":
-    from transformers.utils import is_torch_sdpa_available
-    if not is_torch_sdpa_available():
-        sys.exit("SDPA is unavailable in this environment. For PyTorch 2.0.1, set RCG_A100_ATTENTION=eager.")
-' "$A100_ATTENTION"
+    [[ -n "${SLURM_JOB_ID:-}" ]] || { echo "Run real jobs via scripts/a100/revision.slurm on A100-vast; use DRY=1 locally." >&2; exit 2; }
+    "$PYTHON" -c 'from tools.a100_preflight import require_gpu; require_gpu()'
     export WANDB_DIR="${WANDB_DIR:-$LOG_ROOT/wandb}"
     export HF_HOME="${HF_HOME:-$ROOT_DIR/assets/cache/huggingface}"
     mkdir -p "$LOG_ROOT" "$WANDB_DIR"
@@ -83,13 +55,13 @@ trap request_stop USR1 TERM
 
 selected() {
     local label="$1"
-    [[ -z "${RCG_PBS_STEP:-}" || "$label" == "$RCG_PBS_STEP" ]] || return 1
+    [[ -z "${RCG_POOL_STEP:-}" || "$label" == "$RCG_POOL_STEP" ]] || return 1
     [[ -z "${ONLY:-}" || "$label" =~ ${ONLY} ]] && [[ -z "${SKIP:-}" || ! "$label" =~ ${SKIP} ]]
 }
 
 run_step() {
     local label="$1"; shift
-    if [[ -n "${RCG_PBS_STEP:-}" && "$label" != "$RCG_PBS_STEP" ]]; then
+    if [[ -n "${RCG_POOL_STEP:-}" && "$label" != "$RCG_POOL_STEP" ]]; then
         return 0
     fi
     CHUNK_STEPS=$((CHUNK_STEPS + 1))
@@ -114,7 +86,7 @@ run_step() {
     done
     ACTIVE_PID=""
     if [[ "$STOP_REQUESTED" == 1 || "$rc" == 75 ]]; then
-        echo "INCOMPLETE $label; resubmit this same phase to resume" >&2
+        echo "INCOMPLETE $label; resubmit to resume" >&2
         exit 75
     fi
     if [[ "$rc" != 0 ]]; then
@@ -160,9 +132,6 @@ best_sweep_lr() {
     if [[ "$DRY" == 1 ]]; then echo 5e-05; return; fi
     "$PYTHON" tools/select_sweep_lr.py --sweep-root "$1" --stem "$2" --quiet --require-complete
 }
-require_var() {
-    [[ -n "${!1:-}" ]] || { echo "Missing required $1: $2" >&2; exit 2; }
-}
 
 icl_run() {
     local label="$1" dataset="$2" model="$3"; shift 3
@@ -181,9 +150,9 @@ icl_run() {
 
 finish_report() {
     [[ "$STOP_REQUESTED" == 0 ]] || exit 75
-    if [[ -n "${RCG_PBS_STEP:-}" ]]; then
-        [[ "$CHUNK_STEPS" == 1 ]] || { echo "Pool chunk must select exactly one step: $RCG_PBS_STEP" >&2; return 2; }
-        echo "Chunk complete: $RCG_PBS_STEP (whole-campaign gate is separate)"
+    if [[ -n "${RCG_POOL_STEP:-}" ]]; then
+        [[ "$CHUNK_STEPS" == 1 ]] || { echo "Pool chunk must select exactly one step: $RCG_POOL_STEP" >&2; return 2; }
+        echo "Chunk complete: $RCG_POOL_STEP (whole-campaign gate is separate)"
     fi
     printf 'Phase %s: %s successful, %s filtered, %s failed\n' "$JOB_TAG" "${#STEPS_OK[@]}" "${#STEPS_SKIPPED[@]}" "${#STEPS_FAILED[@]}"
     if [[ ${#STEPS_SKIPPED[@]} -gt 0 ]]; then

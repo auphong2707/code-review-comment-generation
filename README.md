@@ -6,7 +6,7 @@ Empirical benchmark and evaluation suite comparing adaptation strategies for aut
 
 1. **Phase 1 — Code-Review Adaptation Benchmark**: Unified training, evaluation, and In-Context Learning (ICL) across `CodeT5-base`, `PLBART-base`, `Qwen2.5-0.5B-Instruct`, `CodeQwen1.5-7B-Chat`, and `Qwen2.5-Coder-7B-Instruct` on **TransReview** and **CodeReviewer** (`src/train.py`, `src/training/`, `src/icl_inference.py`, `src/re_eval_model.py`, `src/evaluation/`).
 2. **Phase 2 — LLM-as-Judge Evaluator**: Pointwise 5-dimension rubric judge (`c/g/a/s/q`) powered by `Qwen2.5-Coder-3B-Instruct` with deterministic JSONL caching and batch table scoring (`src/llm_as_judge/`, `tools/update_llm_judge_tables.py`, baseline manuscript under `assets/proposals/phase_02_llm_as_judge/`).
-3. **Phase 3 — JSS Major Revision (`A100-vast` + Hugging Face)**: Multi-seed TransReview replication, `DoRA`, `Qwen2.5-Coder-14B-Instruct` QLoRA scale point, ICL `v2` + BM25 retrieval, and cross-family `Llama-3.1-8B-Instruct` judge (`scripts/a100/revision.slurm`, `scripts/pool/`, `scripts/slurm/`).
+3. **Phase 3 — JSS Major Revision (`A100-vast` + Hugging Face)**: Multi-seed TransReview replication, `DoRA`, `Qwen2.5-Coder-14B-Instruct` QLoRA scale point, ICL `v2` + BM25 retrieval, and cross-family `Llama-3.1-8B-Instruct` judge (`scripts/a100/revision.slurm`, `scripts/pool/`, `scripts/campaigns/`).
 
 All datasets, legacy judge inputs, and campaign outputs synchronize through a single public Hugging Face dataset repository: [`PhucInAI/code-review-comment-generation`](https://huggingface.co/datasets/PhucInAI/code-review-comment-generation).
 
@@ -37,9 +37,9 @@ All datasets, legacy judge inputs, and campaign outputs synchronize through a si
 │   └── tests/                    # Pytest unit, parity, recovery, and campaign test suite
 ├── tools/                        # Judge table driver, A100 preflight probes, sweep LR selector, status checker
 ├── scripts/
-│   ├── a100/                     # Single Slurm launcher/job (revision.slurm) + Bash mock gate
+│   ├── a100/                     # Sole Slurm launcher/job (revision.slurm) + Bash mock gate
 │   ├── pool/                     # 226-task dependency & GPU-packing scheduler + fetch_judge_models.sh
-│   └── slurm/                    # Campaign step definitions (00_07, 12_A..16_J) and common.sh
+│   └── campaigns/                # Plain Bash campaign step definitions (00_07, 12_a..15_d) and common.sh
 ├── paper/generated/              # Committed deterministic subsets and seed-42 reuse manifest
 ├── assets/                       # Gitignored datasets, frozen paper outputs, judge cache, and logs
 ├── run_training.sh               # CLI wrapper dispatching to python -m src.train
@@ -83,12 +83,11 @@ All GPU training, ICL inference, judge scoring, and full `pytest` runs execute o
 
 ```bash
 conda activate dieuvh_phuc_codereview
-export RCG_A100_ATTENTION=eager RCG_DATASET_SERIAL=1
 
 # Run unit tests
 WANDB_MODE=offline python -m pytest
 
-# Preview or submit the 226-task revision campaign (default: 1 x A100 80GB)
+# Preview, submit, or check status of the 226-task revision campaign (default: 1 x A100 80GB)
 bash scripts/a100/revision.slurm --preview
 bash scripts/a100/revision.slurm --gpus 1
 bash scripts/a100/revision.slurm --status

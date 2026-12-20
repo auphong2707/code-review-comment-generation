@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pick the official learning rate from a finished 3-point sweep (D-028d).
 
-The campaign sbatch files run `./run_training.sh <model> <method> sweep 0 2 <subset>`,
+The campaign scripts in `scripts/campaigns/` run 3-point sweeps (`experiment_id` 0..2),
 which writes `<sweep-root>/<stem>_<id>/` with lr = constants.LR[id]. This reads each
 run's best validation BLEU-4 (`trainer_state.json::best_metric`, the checkpoint
 selector pinned by `metric_for_best_model="eval_bleu_4"`) and prints the winning LR

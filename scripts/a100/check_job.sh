@@ -20,7 +20,7 @@ export HOME="$scratch/home" HF_VENV="$scratch/missing-hf-venv"
 hf_venv="$HOME/.cache/rcg-hf-cli"
 mkdir -p "$hf_venv/bin"
 JOB="$R/scripts/a100/revision.slurm"
-STATE="$R/assets/results/revision-a100-native/.pool"
+STATE="$R/assets/results/revision-a100-eager/.pool"
 LOGS="$R/assets/logs/a100/jobs"
 
 cat > "$B/sbatch" <<'EOF'
@@ -43,7 +43,7 @@ cat > "$B/python" <<'EOF'
 case "$1" in
     -) cat > "$FAKE/sync-script"; printf '%s\n' "$*" >> "$FAKE/sync-calls"
        echo "HF $2: 9 files, 5 in scope, 3 already here, 2 to download"; exit "$(cat "$FAKE/sync-rc" 2>/dev/null || echo 0)" ;;
-    -c) echo "python 3.10.0 torch 2.5.1 cuda 12.4 devices ${SLURM_GPUS_ON_NODE:-0}" ;;
+    -c) echo "python 3.11.18 torch 2.0.1+cu117 cuda 11.7 devices ${SLURM_GPUS_ON_NODE:-0}" ;;
     tools/campaign_status.py)
         if [[ "$2" == B ]]; then echo "INCOMPLETE b_tr_qwen15_dora: missing" >&2; echo "Phase B: incomplete (1/5 commands missing/invalid)"
         else echo "Phase $2: selected scope complete; 3 commands, 3 unique artifacts"; fi ;;
@@ -146,7 +146,7 @@ for s in 01-environment 02-hf-status 03-inputs 04-campaign 05-hf-push 06-summary
 done
 [[ $(grep -c '^==== \[' "$scratch/out") == 12 ]] || fail "banner count"
 grep -q 'OK: 2 x A100 80GB' "$LOGS/900/01-environment.log" || fail "environment check"
-grep -q "PhucInAI/code-review-comment-generation $R assets/results/revision-a100-native/\* assets/results/a100-native-judges/\*" "$scratch/sync-calls" ||
+grep -q "PhucInAI/code-review-comment-generation $R assets/results/revision-a100-eager/\* assets/results/a100-eager-judges/\*" "$scratch/sync-calls" ||
     fail "sync scope: $(cat "$scratch/sync-calls")"
 grep -q '\*.safetensors' "$scratch/sync-calls" && grep -q '\*/checkpoint-\*' "$scratch/sync-calls" || fail "sync excludes"
 grep -q 'snapshot_download' "$scratch/sync-script" && grep -q 'os.path.exists' "$scratch/sync-script" || fail "sync script"
@@ -174,8 +174,8 @@ reset; rm "$R/.env"
 [[ $(job 2) == 0 && $(calls hf-calls) == 0 ]] || fail "no-token job"
 grep -q 'auto-push skipped' "$LOGS/900/05-hf-push.log" || fail "no-token note"
 # 5. A token inside the files to push blocks the push (public dataset).
-reset; mkdir -p "$R/assets/results/revision-a100-native/x"
-echo 'token=hf_abcdefghijklmnopqrstuvwxyz0123456789' > "$R/assets/results/revision-a100-native/x/leak.txt"
+reset; mkdir -p "$R/assets/results/revision-a100-eager/x"
+echo 'token=hf_abcdefghijklmnopqrstuvwxyz0123456789' > "$R/assets/results/revision-a100-eager/x/leak.txt"
 [[ $(job 2) == 0 && $(calls hf-calls) == 0 ]] || fail "leak pushed"
 grep -q 'Possible secret' "$LOGS/900/05-hf-push.log" && grep -q 'x/leak.txt' "$LOGS/900/05-hf-push.log" || fail "leak not reported"
 

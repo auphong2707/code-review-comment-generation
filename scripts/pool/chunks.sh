@@ -9,7 +9,7 @@ emit phase 00_07_infrastructure all
 for pair in '12_campaign_a A' '13_campaign_b B' '14_campaign_c C' '15_campaign_d D'; do
     read -r phase letter <<< "$pair"
     # Capture first so an invalid preview cannot silently produce a partial inventory.
-    preview=$(unset RCG_PBS_STEP; DRY=1 RCG_JSON=0 RCG_PYTHON=/bin/false bash "scripts/slurm/$phase.sbatch")
+    preview=$(unset RCG_POOL_STEP; DRY=1 RCG_JSON=0 RCG_PYTHON=/bin/false bash "scripts/campaigns/$phase.sh")
     while read -r marker label rest; do
         [[ "$marker" == STEP ]] || continue
         emit step "$phase" "${label%:}"

@@ -12,12 +12,11 @@
 #   sbatch scripts/a100/revision.slurm                   also works (1 GPU; the output
 #                                                           directory assets/logs/a100/jobs must exist)
 #
-# Activate dieuvh_phuc_codereview or set RCG_PYTHON to an absolute interpreter path. Optional:
-# RCG_A100_ACCOUNT (Slurm account -> --account), RCG_MODULES (modules to load
-# in the job), HF_TOKEN in .env (auto-push), RCG_HF_SYNC=0 (no download: compute node offline).
-# RCG_A100_PARTITION selects a partition. By default Slurm selects it.
+# Activate dieuvh_phuc_codereview (or auto-detected on A100-vast) or set RCG_PYTHON. Optional:
+# RCG_A100_PARTITION (explicit Slurm partition), RCG_A100_ACCOUNT (optional --account),
+# HF_TOKEN in .env (auto-push), RCG_HF_SYNC=0 (no download: compute node offline).
 # HF_VENV overrides the Hugging Face virtualenv ($HOME/.cache/rcg-hf-cli).
-# Stop the campaign: touch assets/results/revision-a100-{eager,native}/.pool/stop (matching RCG_A100_ATTENTION).
+# Stop the campaign: touch assets/results/revision-a100-eager/.pool/stop (drains, no resubmit).
 #
 # The job runs six sections. Each one prints a start/end banner (time, exit code,
 # duration) in assets/logs/a100/jobs/dieuvh_phuc_codereview-<jobid>.out and writes its own log to
@@ -44,23 +43,26 @@ set -uo pipefail
 
 JOB_NAME=dieuvh_phuc_codereview
 CONDA_ENV_NAME=dieuvh_phuc_codereview
-if [[ -z "${RCG_PYTHON:-}" && "${CONDA_DEFAULT_ENV:-}" == "$CONDA_ENV_NAME" && -n "${CONDA_PREFIX:-}" ]]; then
-    export RCG_PYTHON="$CONDA_PREFIX/bin/python"
+A100_CONDA_PYTHON="/data2/shared/apps/conda/envs/$CONDA_ENV_NAME/bin/python"
+if [[ -z "${RCG_PYTHON:-}" ]]; then
+    if [[ "${CONDA_DEFAULT_ENV:-}" == "$CONDA_ENV_NAME" && -n "${CONDA_PREFIX:-}" ]]; then
+        export RCG_PYTHON="$CONDA_PREFIX/bin/python"
+    elif [[ -x "$A100_CONDA_PYTHON" ]]; then
+        export RCG_PYTHON="$A100_CONDA_PYTHON"
+    fi
 fi
 PYTHON_SETUP_HINT="Activate $CONDA_ENV_NAME or set RCG_PYTHON to the absolute Python interpreter path"
-CPUS_PER_GPU=8                   # gpu-a100 node: 32 cores, 4 GPUs
-MAX_MEM_GB=480                   # gpu-a100 node: 495,000 MB
+CPUS_PER_GPU=8
+MAX_MEM_GB=480
 if [[ -n "${RCG_ROOT:-}" ]]; then ROOT="$RCG_ROOT"
 elif [[ -n "${SLURM_JOB_ID:-}" && "${SLURM_JOB_NAME:-}" == "$JOB_NAME" ]]; then ROOT="${SLURM_SUBMIT_DIR:-$PWD}"
 else ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"; fi
 cd "$ROOT" 2>/dev/null && [[ -f src/train.py ]] || { echo "Not the repository root: $ROOT (set RCG_ROOT)" >&2; exit 2; }
 SELF="$ROOT/scripts/a100/revision.slurm"
-# Eager runs cannot adopt the flash-attention results synced into the native roots (D-070).
-if [[ "${RCG_A100_ATTENTION:-sdpa}" == eager ]]; then ROOT_TAG=a100-eager; else ROOT_TAG=a100-native; fi
-RESULTS="${RCG_RESULTS_ROOT:-$ROOT/assets/results/revision-$ROOT_TAG}"
-JUDGES="${RCG_JUDGE_ROOT:-$ROOT/assets/results/$ROOT_TAG-judges}"
+RESULTS="${RCG_RESULTS_ROOT:-$ROOT/assets/results/revision-a100-eager}"
+JUDGES="${RCG_JUDGE_ROOT:-$ROOT/assets/results/a100-eager-judges}"
 export RCG_RESULTS_ROOT="$RESULTS" RCG_JUDGE_ROOT="$JUDGES" \
-       RCG_PREFLIGHT_ROOT="${RCG_PREFLIGHT_ROOT:-$ROOT/assets/results/$ROOT_TAG-preflight}"
+       RCG_PREFLIGHT_ROOT="${RCG_PREFLIGHT_ROOT:-$ROOT/assets/results/a100-eager-preflight}"
 STATE="${RCG_POOL_STATE:-$RESULTS/.pool}"
 LOG_ROOT="${RCG_A100_LOG_ROOT:-$ROOT/assets/logs/a100/jobs}"   # this file's .out and section logs
 TASK_LOGS="${RCG_LOG_ROOT:-$ROOT/assets/logs/a100}"            # task and pool logs (common.sh, pool.sh)
@@ -111,8 +113,7 @@ submit() {    # submit <preview|submit|continue> ; uses GPUS MEM_GB WALLTIME
         --chdir="$ROOT" --output="$LOG_ROOT/%x-%j.out"
         --export="ALL,RCG_ROOT=$ROOT,RCG_PYTHON=$RCG_PYTHON,RCG_A100_MEM_GB=$MEM_GB,RCG_A100_TIME=$WALLTIME")
     [[ -z "${RCG_A100_PARTITION:-}" ]] || args+=(--partition="$RCG_A100_PARTITION")
-    if [[ -n "${RCG_A100_ACCOUNT:-}" ]]; then args+=(--account="$RCG_A100_ACCOUNT")
-    elif [[ "$mode" != continue ]]; then echo "note: RCG_A100_ACCOUNT unset; Slurm uses your default project" >&2; fi
+    [[ -z "${RCG_A100_ACCOUNT:-}" ]] || args+=(--account="$RCG_A100_ACCOUNT")
     [[ "$mode" != continue ]] || args+=(--dependency="afterany:$SLURM_JOB_ID")
     args+=("$SELF")
     if [[ "$mode" == preview ]]; then printf '%q ' "${args[@]}"; printf '\n'; return 0; fi
@@ -150,18 +151,13 @@ sec_environment() {
     echo "job ${SLURM_JOB_ID:-} on ${SLURMD_NODENAME:-$(hostname)} partition ${SLURM_JOB_PARTITION:-?}" \
          "cpus ${SLURM_CPUS_PER_TASK:-?} mem ${RCG_A100_MEM_GB:-?}G time ${RCG_A100_TIME:-?}"
     echo "repository $ROOT ($(cat SOURCE_COMMIT 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo 'no commit info'))"
-    if [[ -n "${RCG_MODULES:-}" ]]; then
-        type module >/dev/null 2>&1 || { echo "RCG_MODULES set but the module command is unavailable" >&2; return 2; }
-        # shellcheck disable=SC2086
-        module load $RCG_MODULES || { echo "module load $RCG_MODULES failed" >&2; return 2; }
-    fi
     [[ "${RCG_PYTHON:-}" == /* && -x "$RCG_PYTHON" ]] || { echo "$PYTHON_SETUP_HINT" >&2; return 2; }
     export PATH="$(dirname "$RCG_PYTHON"):$PATH"
-    # Dataset worker managers need a short path for their Unix-domain sockets. Some
-    # clusters make /tmp unwritable on compute nodes (root 755): use a job directory in
-    # /dev/shm there (removed at exit).
+    # Dataset worker managers need a short path for their Unix-domain sockets; A100-vast
+    # compute nodes keep /tmp root-only (755) and also default RCG_DATASET_SERIAL=1.
     pick_tmpdir || { echo "No writable short temporary directory (tried ${RCG_TMPDIR:-} /tmp /dev/shm)" >&2; return 2; }
     export RCG_ROOT="$ROOT" RCG_TARGET_GPU="${RCG_TARGET_GPU:-a100_80gb}" WANDB_MODE="${WANDB_MODE:-offline}"
+    export RCG_DATASET_SERIAL="${RCG_DATASET_SERIAL:-1}"
     export WANDB__SERVICE_WAIT="${WANDB__SERVICE_WAIT:-300}"     # 30 s default failed task 35 (2026-10-29)
     export RCG_POOL_LOG_ROOT="${RCG_POOL_LOG_ROOT:-$TASK_LOGS/pool}"
     export HF_HOME="${HF_HOME:-$ROOT/assets/cache/huggingface}" NLTK_DATA="${NLTK_DATA:-$ROOT/assets/cache/nltk_data}"

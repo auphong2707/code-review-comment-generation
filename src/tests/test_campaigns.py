@@ -22,15 +22,13 @@ def clean_env(**overrides):
     return dict(env, DRY='1', RCG_PYTHON=sys.executable, **overrides)
 
 
-def test_six_server_wrappers_preview_without_writes(tmp_path, monkeypatch):
+def test_campaign_scripts_preview_without_writes(tmp_path, monkeypatch):
     monkeypatch.setattr(os, 'environ', clean_env())
-    scripts = sorted((ROOT / 'scripts/slurm').glob('*.sbatch'))
-    assert {p.stem for p in scripts} == {'00_07_infrastructure', *status.SCRIPTS.values(), '16_campaign_j'}
+    scripts = sorted((ROOT / 'scripts/campaigns').glob('[0-9]*.sh'))
+    assert {p.stem for p in scripts} == {'00_07_infrastructure', *status.SCRIPTS.values()}
     for path in scripts:
         text = path.read_text()
-        assert '#SBATCH --time=72:00:00' in text
-        assert '#SBATCH --signal=B:USR1@600' in text
-        assert '#SBATCH --gres=gpu:1' in text
+        assert '#SBATCH' not in text
         subprocess.run(['bash', '-n', str(path)], check=True)
         subprocess.run(['bash', str(path)], env=clean_env(RCG_RESULTS_ROOT=str(tmp_path/'results'),
                         RCG_LOG_ROOT=str(tmp_path/'logs'), RCG_PREFLIGHT_ROOT=str(tmp_path/'probes')),
@@ -47,10 +45,10 @@ def test_missing_campaign_cannot_be_complete(tmp_path, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize('root_variable', ['SLURM_SUBMIT_DIR', 'RCG_ROOT'])
-def test_spooled_scripts_resolve_repository_helpers(tmp_path, root_variable):
-    """Slurm copies only the sbatch file, not its sibling common.sh."""
-    for script in (ROOT / 'scripts/slurm').glob('*.sbatch'):
-        spool = tmp_path / 'slurm_script'
+def test_relocated_scripts_resolve_repository_helpers(tmp_path, root_variable):
+    """Campaign step scripts resolve scripts/campaigns/common.sh via RCG_ROOT or SLURM_SUBMIT_DIR."""
+    for script in (ROOT / 'scripts/campaigns').glob('[0-9]*.sh'):
+        spool = tmp_path / 'campaign_script.sh'
         spool.write_text(script.read_text())
         env = clean_env()
         env.pop('RCG_ROOT', None)
@@ -58,7 +56,7 @@ def test_spooled_scripts_resolve_repository_helpers(tmp_path, root_variable):
         env[root_variable] = str(ROOT)
         subprocess.run(['bash', str(spool)], cwd=tmp_path, env=env,
                        capture_output=True, check=True)
-    assert sorted(p.name for p in tmp_path.iterdir()) == ['slurm_script']
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['campaign_script.sh']
 
 
 def test_profile_seed42_uses_default_name(tmp_path):
@@ -106,7 +104,7 @@ def test_sweep_requires_full_bracket_and_committed_state(tmp_path, capsys):
 
 def shell_worker(tmp_path, body):
     script = tmp_path/'wrapper.sh'
-    script.write_text('source scripts/slurm/common.sh\nDRY=0\nLOG_ROOT="$1"\n' + body)
+    script.write_text('source scripts/campaigns/common.sh\nDRY=0\nLOG_ROOT="$1"\n' + body)
     return subprocess.Popen(['bash', str(script), str(tmp_path)], cwd=ROOT, env=clean_env(),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 

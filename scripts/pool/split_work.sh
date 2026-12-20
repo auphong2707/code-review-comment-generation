@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Producer gates and bounded judge shards, called only through run_chunk.sh.
-RCG_PHASE="chunk_${RCG_PBS_CHUNK:?}"
-source "$RCG_ROOT/scripts/slurm/common.sh"
-JUDGE_ROOT="${RCG_JUDGE_ROOT:-$ROOT_DIR/assets/results/$ROOT_TAG-judges}"
+# Producer gates and bounded judge shards on A100-vast, called only through run_chunk.sh.
+RCG_PHASE="chunk_${RCG_POOL_CHUNK:?}"
+source "$RCG_ROOT/scripts/campaigns/common.sh"
+JUDGE_ROOT="${RCG_JUDGE_ROOT:-$ROOT_DIR/assets/results/a100-eager-judges}"
 JOBS_FILE="$JUDGE_ROOT/jobs_revision.json"
 TOKEN_LIMIT="${JUDGE_MAX_INPUT_TOKENS:-4096}"
 case "$RCG_CHUNK_KIND" in

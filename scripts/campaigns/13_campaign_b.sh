@@ -1,20 +1,9 @@
 #!/usr/bin/env bash
-#SBATCH --job-name=rcg_phase_13
-#SBATCH --ntasks=1
-#SBATCH --cpus-per-task=8
-#SBATCH --mem=64G
-#SBATCH --gres=gpu:1
-#SBATCH --time=72:00:00
-#SBATCH --signal=B:USR1@600
-#SBATCH --requeue
-#SBATCH --output=assets/logs/slurm/%x-%j.out
-#SBATCH --error=assets/logs/slurm/%x-%j.err
-# Submit from repository root, selecting the site's A100 80GB partition/GRES.
-# Manual resubmission of this SAME file recovers committed progress. No automatic requeue.
+# Campaign B — TransReview DoRA runs (run via scripts/pool/run_chunk.sh on A100-vast).
 RCG_PHASE=13
-source "${RCG_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}/scripts/slurm/common.sh"
-# GaLore is unavailable until a separately qualified full-state/offload path exists.
-# DoRA runs on TransReview only, at the LR of the paper's LoRA run for the same model;
+source "${RCG_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}/scripts/campaigns/common.sh"
+
+# DoRA runs on TransReview at the LR of the paper's LoRA run for the same model;
 # that archived LoRA run is its control (paper/generated/seed42_paper_reuse.json).
 RUN_P0="${RUN_P0:-0}"; RUN_P1="${RUN_P1:-1}"
 if [[ "$RUN_P0" == 1 || "${RUN_GALORE:-0}" == 1 ]]; then

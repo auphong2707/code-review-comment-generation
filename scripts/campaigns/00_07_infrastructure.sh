@@ -1,19 +1,9 @@
 #!/usr/bin/env bash
-#SBATCH --job-name=rcg_phase_00_07
-#SBATCH --ntasks=1
-#SBATCH --cpus-per-task=8
-#SBATCH --mem=64G
-#SBATCH --gres=gpu:1
-#SBATCH --time=72:00:00
-#SBATCH --signal=B:USR1@600
-#SBATCH --requeue
-#SBATCH --output=assets/logs/slurm/%x-%j.out
-#SBATCH --error=assets/logs/slurm/%x-%j.err
-# Submit from repository root, selecting the site's A100 80GB partition/GRES.
-# Manual resubmission of this SAME file recovers committed progress. No automatic requeue.
+# A100-vast infrastructure & qualification task (pool task 1, run via scripts/pool/run_chunk.sh).
 RCG_PHASE=00_07
-source "${RCG_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}/scripts/slurm/common.sh"
-# First job: software gate, recovery/memory pilots, then real inference integration.
+source "${RCG_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}/scripts/campaigns/common.sh"
+
+# Software gate, recovery/memory pilots, then bounded real inference integration.
 run_step infra_pip_check "$PYTHON" -m pip check
 run_step infra_pytest "$PYTHON" -m pytest -q
 run_step infra_train_help "$PYTHON" -m src.train --help
@@ -47,9 +37,7 @@ if [[ "${RCG_PROBES:-1}" == 1 ]]; then
             --model "$model" --max-input-tokens "${JUDGE_MAX_INPUT_TOKENS:-4096}" \
             --batch-size "$JUDGE_BS" --out-root "$PREFLIGHT_ROOT"
     done
-    # Synthetic pilots alone cannot check dataset parsing, retrieval, metrics or
-    # judge input/cache/output plumbing. Exercise those paths on bounded rows, in roots
-    # keyed by batch/k and (for ICL) attention backend.
+    # Exercise dataset parsing, retrieval, metrics, and judge plumbing on bounded rows.
     for dataset in trans_review acra_by_ls_pt; do
         subset=(); [[ "$dataset" != acra_by_ls_pt ]] || subset=(--sample-index-file "$CR_SUBSET")
         for model in qwen25-0.5b qwen25 qwen15; do

@@ -1,18 +1,8 @@
 #!/usr/bin/env bash
-#SBATCH --job-name=rcg_phase_14
-#SBATCH --ntasks=1
-#SBATCH --cpus-per-task=8
-#SBATCH --mem=64G
-#SBATCH --gres=gpu:1
-#SBATCH --time=72:00:00
-#SBATCH --signal=B:USR1@600
-#SBATCH --requeue
-#SBATCH --output=assets/logs/slurm/%x-%j.out
-#SBATCH --error=assets/logs/slurm/%x-%j.err
-# Submit from repository root, selecting the site's A100 80GB partition/GRES.
-# Manual resubmission of this SAME file recovers committed progress. No automatic requeue.
+# Campaign C — ICL v2 runs (run via scripts/pool/run_chunk.sh on A100-vast).
 RCG_PHASE=14
-source "${RCG_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}/scripts/slurm/common.sh"
+source "${RCG_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}/scripts/campaigns/common.sh"
+
 RUN_P0="${RUN_P0:-1}"; RUN_P2="${RUN_P2:-0}"
 if [[ "${ICL_14B:-0}" == 1 ]]; then
     echo "14B ICL is not admitted by this profile; requires a separate quantized-inference qualification." >&2

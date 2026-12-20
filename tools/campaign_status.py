@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Read-only completion gate for the selected A100 producer campaigns A/B/C/D.
+"""Read-only completion gate for A100-vast producer campaigns A/B/C/D.
 
-Run lists come from the sbatch DRY JSON preview. Preserve RUN_P*/SEEDS scope when
+Run lists come from the campaign DRY JSON preview. Preserve RUN_P*/SEEDS scope when
 checking; ONLY/SKIP filters are deliberately ignored by this whole-scope gate.
 No model imports, inference, downloads or writes occur here.
 """
@@ -37,7 +37,7 @@ def row_count(path):
 def commands(phase, results_root):
     env = dict(os.environ, DRY="1", RCG_JSON="1", RCG_PYTHON=sys.executable,
                RCG_ROOT=str(ROOT), RCG_RESULTS_ROOT=str(results_root))
-    for key in ("ONLY", "SKIP", "RCG_PBS_STEP"):
+    for key in ("ONLY", "SKIP", "RCG_POOL_STEP"):
         env.pop(key, None)
     # J checks several producers in one process. Their optional block meanings
     # differ (e.g. B/C P2 is supported while D P2 is forbidden).
@@ -45,7 +45,7 @@ def commands(phase, results_root):
         scoped = f"RCG_{phase}_{key}"
         if scoped in env:
             env[key] = env[scoped]
-    result = subprocess.run(["bash", str(ROOT / "scripts/slurm" / (SCRIPTS[phase] + ".sbatch"))],
+    result = subprocess.run(["bash", str(ROOT / "scripts/campaigns" / (SCRIPTS[phase] + ".sh"))],
                             cwd=ROOT, env=env, text=True, capture_output=True, check=True)
     return [json.loads(line) for line in result.stdout.splitlines() if line.startswith('{"label":')]
 
@@ -118,7 +118,7 @@ def icl_result(argv):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=SCRIPTS)
-    parser.add_argument("--results-root", default="assets/results/revision-a100-native")
+    parser.add_argument("--results-root", default="assets/results/revision-a100-eager")
     args = parser.parse_args(argv)
     items = commands(args.phase, Path(args.results_root).resolve())
     failures = []; paths = set()

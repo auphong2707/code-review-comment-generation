@@ -11,7 +11,7 @@ inventory=$(bash scripts/pool/chunks.sh)
 # Campaign previews give each step's exact argv, the same text chunks.sh parses.
 declare -A ARGV=()
 for phase in 12_campaign_a 13_campaign_b 14_campaign_c 15_campaign_d; do
-    preview=$(unset RCG_PBS_STEP; DRY=1 RCG_JSON=0 RCG_PYTHON=/bin/false bash "scripts/slurm/$phase.sbatch")
+    preview=$(unset RCG_POOL_STEP; DRY=1 RCG_JSON=0 RCG_PYTHON=/bin/false bash "scripts/campaigns/$phase.sh")
     while read -r marker label rest; do
         [[ "$marker" == STEP ]] || continue
         ARGV["${label%:}"]="$rest"
@@ -102,9 +102,8 @@ while IFS=$'\t' read -r id kind phase item; do
         prepare) for letter in A B C D; do deps+=("${GATE_ID[$letter]:?Missing gate $letter}"); done ;;
         judge)
             admission=judge_llama-judge_4096
-            # Same budget as scripts/slurm/common.sh QWEN_JUDGE_TOKENS (D-082).
-            qwen_tokens="${QWEN_JUDGE_MAX_INPUT_TOKENS:-${JUDGE_MAX_INPUT_TOKENS:-4096}}"
-            [[ "${RCG_A100_ATTENTION:-sdpa}" != eager ]] || qwen_tokens="${QWEN_JUDGE_MAX_INPUT_TOKENS:-6144}"
+            # Same budget as scripts/campaigns/common.sh QWEN_JUDGE_TOKENS (D-082).
+            qwen_tokens="${QWEN_JUDGE_MAX_INPUT_TOKENS:-6144}"
             [[ "$phase" != qwen-revision ]] || admission="judge_qwen-judge_$qwen_tokens"
             [[ "$phase" == llama-legacy ]] || deps+=("${prepare_id:?Missing judge preparation}") ;;
         summary) IFS=, read -ra shards <<< "${BACKEND_SHARDS[$phase]}"; deps+=("${shards[@]}") ;;

@@ -9,10 +9,9 @@ scratch=$(mktemp -d)
 trap 'pkill -f "$scratch/" 2>/dev/null || true; rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/bin" "$scratch/pre/admissions"
 export RCG_ROOT="$ROOT" RCG_PREFLIGHT_ROOT="$scratch/pre" RCG_POOL_ALLOW_LOCAL=1
-export RCG_POOL_NVIDIA_SMI=/bin/false RCG_POOL_GPUS=0,1 RCG_POOL_POLL=0.05 RCG_POOL_LAUNCH_GAP=0 RCG_POOL_MARGIN=1 RCG_POOL_GRACE=2
+export RCG_POOL_NVIDIA_SMI=/bin/false RCG_POOL_GPUS=0,1 RCG_POOL_MAX_PER_GPU=4 RCG_POOL_POLL=0.05 RCG_POOL_LAUNCH_GAP=0 RCG_POOL_MARGIN=1 RCG_POOL_GRACE=2
 export RCG_POOL_TASK_CMD="bash $scratch/task.sh" EVENTS="$scratch/events" FAKE="$scratch"
 unset CUDA_VISIBLE_DEVICES SLURM_JOB_ID SLURM_JOB_NAME SLURM_GPUS_ON_NODE SLURM_CPUS_PER_TASK SLURM_CPUS_ON_NODE SLURM_SUBMIT_DIR
-unset RCG_A100_ATTENTION RCG_POOL_MAX_PER_GPU
 
 # Pilot peaks: training 30 GiB (cost 32, two per GPU), ICL 10, judges 5.
 bash scripts/pool/pool_deps.sh > "$scratch/deps"
@@ -25,7 +24,7 @@ done
 # Fake task: logs start/end with its GPU; behaviour per ID from $FAKE/mode/<id>.
 cat > "$scratch/task.sh" <<'EOF'
 #!/usr/bin/env bash
-id="$RCG_PBS_CHUNK"; mode=$(cat "$FAKE/mode/$id" 2>/dev/null || cat "$FAKE/mode/default" 2>/dev/null || echo ok)
+id="$RCG_POOL_CHUNK"; mode=$(cat "$FAKE/mode/$id" 2>/dev/null || cat "$FAKE/mode/default" 2>/dev/null || echo ok)
 echo "start $id $CUDA_VISIBLE_DEVICES $(date +%s%N)" >> "$EVENTS"
 end() { echo "end $id $CUDA_VISIBLE_DEVICES $(date +%s%N) $1" >> "$EVENTS"; exit "$1"; }
 case "$mode" in
@@ -94,14 +93,14 @@ awk '$1 == "start"' "$EVENTS" | awk '{print $3}' | sort -u | tr '\n' ' ' | grep 
 # Packing really happened: some GPU ran two 32 GiB training tasks at once.
 awk '$1 == "start" {c[$3]++; if (c[$3] > m) m = c[$3]} $1 == "end" {c[$3]--} END {exit !(m >= 2)}' "$EVENTS" || fail "no packing"
 
-# On one eager GPU, two ready tasks that fit together must still run in sequence.
+# Default A100-vast policy (MAX_PER_GPU=1 when RCG_POOL_MAX_PER_GPU is unset) runs two ready tasks in sequence.
 reset
 mkdir -p "$scratch/state/done"
 while IFS=$'\t' read -r id _; do
     [[ "$id" == 2 || "$id" == 3 ]] || touch "$scratch/state/done/$id"
 done < "$scratch/deps"
-[[ $(RCG_A100_ATTENTION=eager RCG_POOL_GPUS=0 run_pool) == 0 ]] || fail "eager pool exit"
-[[ $(awk '{printf "%s ", $1}' "$EVENTS") == 'start end start end ' ]] || fail "eager tasks overlapped"
+[[ $(unset RCG_POOL_MAX_PER_GPU; RCG_POOL_GPUS=0 run_pool) == 0 ]] || fail "default 1-task-per-gpu pool exit"
+[[ $(awk '{printf "%s ", $1}' "$EVENTS") == 'start end start end ' ]] || fail "default 1-task-per-gpu tasks overlapped"
 
 # 2. Stop at the deadline: running tasks checkpoint (exit 75), leases released, no
 #    failures; a second pool resumes and finishes.
