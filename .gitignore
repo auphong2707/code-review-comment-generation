@@ -170,8 +170,12 @@ cython_debug/
 # PyPI configuration file
 .pypirc
 
-# Json Lines file
+# Json Lines file (except committed paper/generated artifacts)
 *.jsonl
+!paper/generated/**
+
+# Editor settings
+.vscode/
 
 # All run artifacts (data, weights, results, logs, wandb, HF cache) live under assets/
 assets/
@@ -184,13 +188,21 @@ CLAUDE.md
 CLAUDE.local.md
 **/CLAUDE.md
 **/CLAUDE.local.md
+AGENT.md
+**/AGENT.md
 **/AGENTS.md
 **/AGENTS.override.md
+GEMINI.md
 **/GEMINI.md
 .claude/
 **/.claude/
 .mcp.json
+.agent/
+**/.agent/
 .agents/
+**/.agents/
+_agent/
+_agents/
 .codex/
 .cursor/
 .cursorrules
@@ -201,6 +213,7 @@ CLAUDE.local.md
 .roo/
 .kiro/
 .gemini/
+**/.gemini/
 .github/copilot-instructions.md
 .github/instructions/
 .github/prompts/

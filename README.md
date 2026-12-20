@@ -1,174 +1,119 @@
-# Code Review Generation with Deep Learning Models
+# Automated Code Review Comment Generation: FMFT, PEFT, and ICL Benchmark
 
-This repository contains implementations for training various deep learning models for automated code review generation.
+Empirical benchmark and evaluation suite comparing adaptation strategies for automated code-review comment generation across encoder-decoder and decoder-only large language models, evaluated by lexical/semantic metrics and rubric-based LLM-as-Judge evaluators.
 
-The revision campaign runs on Spartan HPC (University of Melbourne, Slurm, A100 80GB) as one
-job file, `scripts/a100/revision.slurm` (1–4 GPUs, default 1). Before running, the job
-checks the public Hugging Face results dataset, then runs the campaign, writes a log per
-section and pushes new results back. Setup and usage: [scripts/a100/README.md](scripts/a100/README.md).
+## Project Phases
 
-## Project Structure
+1. **Phase 1 — Code-Review Adaptation Benchmark**: Unified training, evaluation, and In-Context Learning (ICL) across `CodeT5-base`, `PLBART-base`, `Qwen2.5-0.5B-Instruct`, `CodeQwen1.5-7B-Chat`, and `Qwen2.5-Coder-7B-Instruct` on **TransReview** and **CodeReviewer** (`src/train.py`, `src/training/`, `src/icl_inference.py`, `src/re_eval_model.py`, `src/evaluation/`).
+2. **Phase 2 — LLM-as-Judge Evaluator**: Pointwise 5-dimension rubric judge (`c/g/a/s/q`) powered by `Qwen2.5-Coder-3B-Instruct` with deterministic JSONL caching and batch table scoring (`src/llm_as_judge/`, `tools/update_llm_judge_tables.py`, baseline manuscript under `assets/proposals/phase_02_llm_as_judge/`).
+3. **Phase 3 — JSS Major Revision (`A100-vast` + Hugging Face)**: Multi-seed TransReview replication, `DoRA`, `Qwen2.5-Coder-14B-Instruct` QLoRA scale point, ICL `v2` + BM25 retrieval, and cross-family `Llama-3.1-8B-Instruct` judge (`scripts/a100/revision.slurm`, `scripts/pool/`, `scripts/slurm/`).
 
-```
-├── src/                          # Source code
-│   ├── train.py                  # Unified training entry point (all models × methods)
-│   ├── training/                 # Training internals
-│   │   ├── registry.py           # (model, method) -> spec resolution + experiment naming
-│   │   ├── specs.py              # Per-combination training specs (generated, frozen)
-│   │   ├── peft_setup.py         # Config object builders
-│   │   ├── causal_runner.py      # Qwen family pipeline
-│   │   └── seq2seq_runner.py     # CodeT5/PLBart pipeline
+All datasets, legacy judge inputs, and campaign outputs synchronize through a single public Hugging Face dataset repository: [`PhucInAI/code-review-comment-generation`](https://huggingface.co/datasets/PhucInAI/code-review-comment-generation).
+
+## Repository Structure
+
+```text
+├── src/
+│   ├── train.py                  # Unified training entry point (--dry-run, --smoke, --memory-profile a100)
+│   ├── training/                 # Training pipelines and configurations
+│   │   ├── registry.py           # (model, method) resolution and experiment naming
+│   │   ├── specs.py              # Frozen Phase 1 training specifications (generated)
+│   │   ├── specs_revision.py     # Derived Phase 3 specs (DoRA, GaLore, Qwen2.5-Coder-14B)
+│   │   ├── protocols.py          # Per-dataset protocol overrides (archived TransReview)
+│   │   ├── memory_profile.py     # A100 80GB memory profile policy
+│   │   ├── recovery.py           # Checkpoints, run locks, and per-row prediction journals
+│   │   ├── resources.py          # VRAM, timing, and parameter telemetry
+│   │   ├── peft_setup.py         # PEFT and TrainingArguments builders
+│   │   ├── runner_common.py      # Shared setup, slicing, metrics, and save/upload lifecycle
+│   │   ├── causal_runner.py      # Decoder-only (Qwen family) training & test pipeline
+│   │   └── seq2seq_runner.py     # Encoder-decoder (CodeT5 / PLBART) training & test pipeline
+│   ├── icl/                      # ICL prompt builders (v1/v2), naming, and random/BM25 selection
+│   ├── icl_inference.py          # In-Context Learning inference entry point
+│   ├── re_eval_model.py          # Checkpoint re-evaluation entry point
 │   ├── evaluation/
-│   │   └── metrics.py            # Shared BLEU-4/EM/ROUGE/BERTScore/METEOR implementation
-│   ├── llm_as_judge/             # Optional LLM-as-judge evaluator (see LLM_AS_JUDGE.md)
-│   ├── utils/
-│   │   ├── constants.py          # Hyperparameters, paths, dataset registry
-│   │   ├── helper.py             # Dataset prep, model loading, seeding
-│   │   └── custom_modified_api.py# Custom trainer + wandb callbacks
-│   ├── tests/                    # Pytest suite (judge, metrics, integration)
-│   ├── icl_inference.py          # In-Context Learning inference script
-│   ├── manual_upload_to_huggingface.py
-│   └── re_eval_model.py          # Model re-evaluation script
-├── tools/                        # Operational scripts (judge table updates, manual checks)
-├── data/                         # Analysis notebooks
-│   └── rcg_eda.ipynb
-├── assets/                       # Everything not in git: data/, models/, results/, logs/, wandb/, cache/
-├── run_training.sh               # Training dispatch script
-├── ICL_README.md                 # ICL-specific documentation
-├── LLM_AS_JUDGE.md               # LLM-as-judge documentation
-├── pyproject.toml                # Package + pytest configuration
-├── environment.yml               # Local Conda environment with CUDA 11.8
-├── requirements.txt              # Local Python dependencies
-├── LICENSE                       # License file
-└── README.md                     # This file
+│   │   └── metrics.py            # Shared BLEU-4, Exact Match, ROUGE, BERTScore, METEOR
+│   ├── llm_as_judge/             # Rubric LLM-as-Judge (Qwen + HF-chat Llama backends, JSONL cache)
+│   ├── utils/                    # Constants, dataset preparation, custom causal Trainer, PyTorch shim
+│   └── tests/                    # Pytest unit, parity, recovery, and campaign test suite
+├── tools/                        # Judge table driver, A100 preflight probes, sweep LR selector, status checker
+├── scripts/
+│   ├── a100/                     # Single Slurm launcher/job (revision.slurm) + Bash mock gate
+│   ├── pool/                     # 226-task dependency & GPU-packing scheduler + fetch_judge_models.sh
+│   └── slurm/                    # Campaign step definitions (00_07, 12_A..16_J) and common.sh
+├── paper/generated/              # Committed deterministic subsets and seed-42 reuse manifest
+├── assets/                       # Gitignored datasets, frozen paper outputs, judge cache, and logs
+├── run_training.sh               # CLI wrapper dispatching to python -m src.train
+├── ICL_README.md                 # In-Context Learning CLI & JSON schema guide
+├── LLM_AS_JUDGE.md               # LLM-as-Judge CLI, rubric, and table-scoring guide
+├── pyproject.toml                # Project metadata and pytest configuration
+└── requirements.txt              # Python package pins for A100-vast
 ```
 
-## Models and Training Methods
+## Models and Adaptation Matrix
 
-### Supported Models
-- **CodeT5-base**: Salesforce/codet5-base
-- **PLBart-base**: uclanlp/plbart-base
-- **CodeQwen1.5-7B-Chat**: Qwen/CodeQwen1.5-7B-Chat
-- **Qwen2.5-Coder-7B-Instruct**: Qwen/Qwen2.5-Coder-7B-Instruct
-- **Qwen2.5-0.5B-Instruct**: Qwen/Qwen2.5-0.5B-Instruct
+| Model | Family | Registry Key | FMFT | IA3 | LoRA | QLoRA | DoRA (Phase 3) | ICL |
+|---|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| `Salesforce/codet5-base` | Seq2Seq | `codet5` | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| `uclanlp/plbart-base` | Seq2Seq | `plbart` | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| `Qwen/Qwen2.5-0.5B-Instruct` | Causal | `qwen25-0.5b` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `Qwen/CodeQwen1.5-7B-Chat` | Causal | `qwen15` | — | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `Qwen/Qwen2.5-Coder-7B-Instruct` | Causal | `qwen25` | — | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `Qwen/Qwen2.5-Coder-14B-Instruct` | Causal | `qwen25-14b` | — | — | ✅* | ✅ | — | — |
 
-### Training Methods
-- **FMFT**: Full Model Fine-Tuning
-- **IA3**: (IA)³ - Infused Adapter by Inhibiting and Amplifying Inner Activations
-- **LoRA**: Low-Rank Adaptation
-- **QLoRA**: Quantized Low-Rank Adaptation
-- **P-Tuning v2** *(experimental — implemented but not validated by published results)*
-- **ICL**: In-Context Learning
+*\*14B QLoRA runs in the `A100-vast` Campaign D revision scope. Experimental P-Tuning v2 and GaLore specs exist in `src/training/` for research completeness.*
 
-### Method Availability by Model
-| Model | FMFT | IA3 | LoRA | QLoRA | P-Tuning* | ICL |
-|-------|------|-----|------|-------|-----------|-----|
-| CodeT5-base | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| PLBart-base | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| CodeQwen1.5-7B-Chat | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Qwen2.5-Coder-7B-Instruct | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Qwen2.5-0.5B-Instruct | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ |
+## Datasets and Hugging Face Sync
 
-*P-Tuning is experimental.
+- **TransReview** (`--dataset trans_review`): Function-level review generation (`assets/data/Trans_Review/`).
+- **CodeReviewer** (`--dataset acra_by_ls_pt`): Diff-level review generation (`assets/data/Code_Review/`).
 
-## Usage
-
-### Quick Start with Training Script (Examples)
-
-The easiest way to run training is using the provided script (it dispatches to
-the unified entry point `python -m src.train`):
+All inputs and revision outputs transfer exclusively through Hugging Face (`PhucInAI/code-review-comment-generation`) and `scripts/pool/fetch_judge_models.sh`:
 
 ```bash
-# Use eager attention for Qwen training (matches the revision campaign's eager results).
-export TRAIN_EXTRA_ARGS="--attn-implementation eager"
+# On A100-vast login node: sync datasets, 54 legacy judge inputs, and completed revision results
+bash scripts/a100/revision.slurm --hf-sync-only
 
-# SWEEP mode - Run hyperparameter sweep (experiments 0-4)
-bash run_training.sh qwen15 ia3 sweep 0 4 0.2      # Qwen1.5 with IA3, subset=0.2
-bash run_training.sh codet5 qlora sweep 0 2 0.5    # CodeT5 with QLoRA, subset=0.5
+# Download Qwen2.5-Coder-3B-Instruct and Llama-3.1-8B-Instruct judge weights from HF
+bash scripts/pool/fetch_judge_models.sh
+```
 
-# FIXED mode examples with tested learning rates:
-bash run_training.sh codet5 fmft fixed 1e-4        # CodeT5 with FMFT
-bash run_training.sh plbart lora fixed 1e-3        # PLBart with LoRA
-bash run_training.sh qwen15 ia3 fixed 1e-5         # Qwen1.5 with IA3
-bash run_training.sh qwen25 lora fixed 1e-5        # Qwen2.5 with LoRA
-bash run_training.sh qwen25-0.5b fmft fixed 5e-5   # Qwen2.5-0.5B with FMFT
+## Server Execution (`A100-vast` Only)
 
-# Print the resolved configuration without training:
+All GPU training, ICL inference, judge scoring, and full `pytest` runs execute on the `A100-vast` Slurm cluster (NVIDIA A100 80GB, Conda environment `dieuvh_phuc_codereview`). Full setup and job management instructions live in [scripts/a100/README.md](scripts/a100/README.md).
+
+```bash
+conda activate dieuvh_phuc_codereview
+export RCG_A100_ATTENTION=eager RCG_DATASET_SERIAL=1
+
+# Run unit tests
+WANDB_MODE=offline python -m pytest
+
+# Preview or submit the 226-task revision campaign (default: 1 x A100 80GB)
+bash scripts/a100/revision.slurm --preview
+bash scripts/a100/revision.slurm --gpus 1
+bash scripts/a100/revision.slurm --status
+```
+
+### Direct Single-Run Commands (on `A100-vast`)
+
+```bash
+# Print resolved training configuration as JSON (torch-free dry run)
 TRAIN_DRY_RUN=1 bash run_training.sh qwen25 lora fixed 5e-5
 
-# Direct invocation with extra options (--dataset, --smoke, --dry-run):
-python -m src.train --model qwen25 --method lora --learning_rate 5e-5 --attn-implementation eager
-python -m src.train --model codet5 --method lora --smoke --subset 0.01  # 2-step test run
+# Single official fine-tuning run
+TRAIN_EXTRA_ARGS="--attn-implementation eager" bash run_training.sh codet5 fmft fixed 1e-4
+TRAIN_EXTRA_ARGS="--attn-implementation eager" bash run_training.sh qwen25 lora fixed 1e-5
+
+# In-Context Learning (prompt v2, eager attention)
+python -m src.icl_inference --model_name qwen25 --dataset trans_review \
+  --num_examples 5 --selection_method bm25 --prompt-version v2 --attn-implementation eager
 ```
 
-### Running In-Context Learning (ICL)
-
-For models that support ICL, you can run inference without fine-tuning:
+### Local Verification (No GPU, No Extra Python Env)
 
 ```bash
-# Qwen2.5-Coder-7B-Instruct ICL with different numbers of examples
-python -m src.icl_inference --model_name qwen25 --num_examples 3 --selection_method random --attn-implementation eager
-python -m src.icl_inference --model_name qwen25 --num_examples 5 --selection_method random --attn-implementation eager
-python -m src.icl_inference --model_name qwen25 --num_examples 10 --selection_method random --attn-implementation eager
-
-# Qwen2.5-0.5B-Instruct ICL with different numbers of examples
-python -m src.icl_inference --model_name qwen25-0.5b --num_examples 3 --selection_method random --attn-implementation eager
-python -m src.icl_inference --model_name qwen25-0.5b --num_examples 5 --selection_method random --attn-implementation eager
-python -m src.icl_inference --model_name qwen25-0.5b --num_examples 10 --selection_method random --attn-implementation eager
-
-# CodeQwen1.5-7B-Chat ICL with different numbers of examples
-python -m src.icl_inference --model_name qwen15 --num_examples 3 --selection_method random --attn-implementation eager
-python -m src.icl_inference --model_name qwen15 --num_examples 5 --selection_method random --attn-implementation eager
-python -m src.icl_inference --model_name qwen15 --num_examples 10 --selection_method random --attn-implementation eager
+bash scripts/a100/check_job.sh
+bash scripts/pool/check_pool.sh
+TRAIN_DRY_RUN=1 PYTHON=/usr/bin/python3 bash run_training.sh qwen25 lora fixed 5e-5
+/usr/bin/python3 tools/update_llm_judge_tables.py --mock --limit-jobs 1 --limit-samples 3 --out-root /tmp/rcg-tables-mock
 ```
-
-## Dataset Information
-
-This project uses two main datasets for training and evaluation:
-
-### TransReview Dataset
-- **Source**: [Generated_Review_How_Far Repository](https://github.com/soarsmu/Generated_Review_How_Far/tree/main?tab=readme-ov-file)
-- **Download Link**: [Google Drive](https://drive.google.com/file/d/13W5zisw9jGDXHIczyh2D7DI5kLUYYWHn/view?usp=share_link)
-
-### CodeReviewer Dataset
-- **Source**: [Zenodo Repository](https://zenodo.org/records/6900648)
-- **Download Link**: [Comment_Generation.zip](https://zenodo.org/records/6900648/files/Comment_Generation.zip?download=1)
-
-## Configuration
-
-All model hyperparameters and training configurations are defined in `src/utils/constants.py`.
-
-## Local installation with Conda
-
-The local environment targets Linux x86-64 with an NVIDIA GPU and a driver
-that supports CUDA 11.8. Use Conda for Python 3.12 and pip for the PyTorch
-CUDA 11.8 wheels. For Spartan HPC, follow the [Spartan setup guide](scripts/a100/README.md).
-
-From the repository root, create `codereview` with Python 3.12 and IPython.
-Then install the CUDA-enabled PyTorch build and the project dependencies.
-
-```bash
-conda create -n codereview python=3.12 ipython pip --override-channels -c conda-forge
-conda activate codereview
-pip install torch==2.4.1 torchvision==0.19.1 torchaudio==2.4.1 --index-url https://download.pytorch.org/whl/cu118
-DS_BUILD_OPS=0 python -m pip install -r requirements.txt
-```
-
-Run the entry points directly from the checkout. Verify the dependencies and GPU before running the tests.
-
-```bash
-python -m pip check
-python -c 'import torch; assert torch.__version__.split("+", 1)[0] == "2.4.1"; assert torch.version.cuda == "11.8"; print(torch.cuda.get_device_name(0), torch.ones(1, device="cuda").item())'
-WANDB_MODE=offline python -m pytest
-```
-
-PyTorch 2.4.1 supports both `--attn-implementation sdpa` and `eager`. The
-examples above use `eager` to match the revision campaign's eager results root.
-The A100 server has its own stack; follow [its setup guide](scripts/a100/README.md)
-and use `RCG_A100_ATTENTION=eager` with its hardware admission first.
-Causal checkpoint re-evaluation requires a separate, compatible
-FlashAttention 2 installation. DeepSpeed workloads that compile CUDA extensions
-also need a matching CUDA 11.8 toolkit with `nvcc`.
-
-Set `WANDB_API_KEY` for online Weights & Biases logging and
-`HUGGINGFACE_TOKEN` for authenticated Hugging Face access.
