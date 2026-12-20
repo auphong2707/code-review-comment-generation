@@ -103,7 +103,10 @@ def resolve_protocol_overrides(model, args):
     from src.training.protocols import overrides_for
     from src.utils.constants import DATASET_NAME
 
-    return overrides_for(args.dataset or DATASET_NAME, model, args.protocol)
+    overrides = overrides_for(args.dataset or DATASET_NAME, model, args.protocol)
+    if getattr(args, "galore_variant", None) and getattr(args, "method", None) == "galore":
+        overrides = {**overrides, "optim": args.galore_variant}
+    return overrides
 
 
 def dry_run_payload(model, method, spec, args):
@@ -196,8 +199,26 @@ def main(argv=None):
                            learning_rate=args.learning_rate,
                            seed=args.seed, results_root=args.results_root)
 
-    from contextlib import nullcontext
-    from src.training.recovery import RunLock, bind_identity, file_digest, install_stop_handlers
+    from contextlib import contextmanager, nullcontext
+    from src.training.recovery import RunLock, bind_identity, install_stop_handlers
+
+    @contextmanager
+    def temporary_data_dir(dataset_key, data_dir):
+        if not data_dir:
+            yield
+            return
+        from src.utils.constants import DATASET_CONFIGS, DATASET_NAME
+
+        key = dataset_key or DATASET_NAME
+        original_files = dict(DATASET_CONFIGS[key]["data_files"])
+        DATASET_CONFIGS[key]["data_files"] = {
+            split: os.path.join(data_dir, os.path.basename(path))
+            for split, path in original_files.items()
+        }
+        try:
+            yield
+        finally:
+            DATASET_CONFIGS[key]["data_files"] = original_files
     recover = bool(args.memory_profile and not (args.probe or args.smoke))
     run_dir = Path(run_info["experiment_results_dir"])
     run_info["lifecycle_probe"] = args.lifecycle_probe
@@ -221,18 +242,6 @@ def main(argv=None):
                   "complete_results.json — nothing to do")
             return
 
-        if args.data_dir:
-            # Point the dataset registry at an alternate data directory (smoke runs
-            # on machines where the canonical paths do not exist)
-            from src.utils.constants import DATASET_CONFIGS, DATASET_NAME
-
-            dataset_name = args.dataset or DATASET_NAME
-            files = DATASET_CONFIGS[dataset_name]["data_files"]
-            DATASET_CONFIGS[dataset_name]["data_files"] = {
-                split: os.path.join(args.data_dir, os.path.basename(path))
-                for split, path in files.items()
-            }
-
         from src.utils.helper import set_seed
 
         set_seed() if args.seed is None else set_seed(args.seed)
@@ -244,8 +253,6 @@ def main(argv=None):
 
         protocol_overrides = (profile_overrides if profile_overrides is not None
                               else resolve_protocol_overrides(model, args))
-        if args.galore_variant and method == "galore":
-            protocol_overrides["optim"] = args.galore_variant
 
         from src.training.specs_revision import peft_pin_for
         from src.utils.constants import DATASET_NAME
@@ -255,12 +262,13 @@ def main(argv=None):
         peft_overrides = (peft_pin_for(args.dataset or DATASET_NAME, model, method)
                           if pin_enabled else {})
 
-        run(model, method, spec, run_info, subset=args.subset, dataset_name=args.dataset,
-            smoke=args.smoke, attn_implementation=args.attn_implementation, seed=args.seed,
-            protocol=args.protocol, protocol_overrides=protocol_overrides,
-            gen_batch_size=args.gen_batch_size, eval_max_samples=args.eval_max_samples,
-            peft_overrides=peft_overrides, probe=args.probe, memory_profile=args.memory_profile,
-            recovery_steps=args.recovery_steps, upload=args.upload)
+        with temporary_data_dir(args.dataset, args.data_dir):
+            run(model, method, spec, run_info, subset=args.subset, dataset_name=args.dataset,
+                smoke=args.smoke, attn_implementation=args.attn_implementation, seed=args.seed,
+                protocol=args.protocol, protocol_overrides=protocol_overrides,
+                gen_batch_size=args.gen_batch_size, eval_max_samples=args.eval_max_samples,
+                peft_overrides=peft_overrides, probe=args.probe, memory_profile=args.memory_profile,
+                recovery_steps=args.recovery_steps, upload=args.upload)
 
 if __name__ == "__main__":
     main()

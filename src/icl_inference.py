@@ -2,13 +2,12 @@
 # ------------------------------------------------------------------
 # In-Context Learning (ICL) Inference Script
 # ------------------------------------------------------------------
-import sys
-import os
-from pathlib import Path
 import argparse
 import json
-import random
-from typing import List, Dict, Any
+import os
+import sys
+from pathlib import Path
+from typing import Any, Dict, List
 
 import huggingface_hub
 
@@ -17,12 +16,34 @@ current_file = Path(__file__).absolute()
 project_root = current_file.parent.parent
 sys.path.insert(0, str(project_root))
 
-from src.utils.helper import set_seed
-set_seed()
-
-from src.utils.constants import *
-from src.utils.helper import load_jsonl, extract_input_target
 from src.evaluation.metrics import EMPTY_PLACEHOLDER, as_icl_results, compute_generation_metrics
+from src.utils.constants import (
+    DATASET_CONFIGS,
+    DATASET_NAME,
+    HUGGINGFACE_REPO_ID,
+    INPUT_MAX_LENGTH,
+    MODEL_CT5,
+    MODEL_PLBART,
+    MODEL_QWEN15,
+    MODEL_QWEN25,
+    MODEL_QWEN25_0_5B,
+    MODEL_QWEN25_14B,
+    NUM_BEAMS,
+    OUTPUT_MAX_LENGTH,
+    OUTPUT_MIN_LENGTH,
+    SEED,
+    TEST_DATA_DIR,
+    TOKENIZER_CT5,
+    TOKENIZER_PLBART,
+    TOKENIZER_QWEN15,
+    TOKENIZER_QWEN25,
+    TOKENIZER_QWEN25_0_5B,
+    TOKENIZER_QWEN25_14B,
+    TRAIN_DATA_DIR,
+    get_dataset_config,
+    is_placeholder_repo,
+)
+from src.utils.helper import extract_input_target, load_jsonl, set_seed
 
 import torch
 import warnings
@@ -145,33 +166,6 @@ def load_base_model_and_tokenizer(model_name: str, attn_implementation: str = No
     return model, tokenizer
 
 
-def select_icl_examples(train_data: List[Dict], num_examples: int, selection_method: str = "random",
-                       current_sample: Dict = None, seed: int = SEED, model_name: str = None,
-                       tokenizer=None, model=None) -> List[Dict]:
-    """Select examples for in-context learning.
-
-    Args:
-        train_data: List of training examples
-        num_examples: Number of examples to select
-        selection_method: Method for selecting examples ("random", "first", "diverse")
-        current_sample: Current test sample (for future similarity-based selection)
-        seed: Random seed for reproducibility
-        model_name: Name of the model (for prompt building)
-        tokenizer: Tokenizer (for context length checking)
-        model: The loaded model (for context length checking)
-
-    Returns:
-        List of selected examples
-    """
-    selected = legacy_select(train_data, num_examples, selection_method, seed)
-
-    # If model and tokenizer provided, check if we can fit more examples
-    if model and tokenizer and current_sample:
-        selected = optimize_icl_examples_for_context(selected, current_sample, model_name, tokenizer, model)
-
-    return selected
-
-
 def optimize_icl_examples_for_context(selected_examples: List[Dict], current_sample: Dict,
                                      model_name: str, tokenizer, model,
                                      dataset_name: str = None,
@@ -210,16 +204,6 @@ def optimize_icl_examples_for_context(selected_examples: List[Dict], current_sam
         )
 
     return optimized_examples
-
-
-def build_icl_prompt_seq2seq(examples: List[Dict], test_code: str) -> str:
-    """Thin legacy wrapper over src.icl.prompts (module-global dataset, v1)."""
-    return icl_prompts.build_icl_prompt_seq2seq(examples, test_code, DATASET_NAME)
-
-
-def build_icl_prompt_causal(examples: List[Dict], test_code: str, tokenizer) -> List[Dict]:
-    """Thin legacy wrapper over src.icl.prompts (module-global dataset, v1)."""
-    return icl_prompts.build_icl_prompt_causal(examples, test_code, DATASET_NAME)
 
 
 def generate_review_seq2seq(model, tokenizer, prompt: str, max_new_tokens: int = OUTPUT_MAX_LENGTH) -> str:
@@ -393,6 +377,7 @@ def run_icl_inference(model_name: str, num_examples: int, selection_method: str 
     from src.training.recovery import PredictionJournal, stop_if_requested, defer_if_short, metric_seconds
     from src.evaluation.metrics import configure_metric_resources
     from src.training.memory_profile import metric_resources
+    set_seed(seed)
     metric_policy = metric_resources(memory_profile) or {}
     configure_metric_resources(**metric_policy)
 
@@ -619,10 +604,6 @@ def run_icl_inference(model_name: str, num_examples: int, selection_method: str 
 
 
 def main():
-    # The prompt builders and example selectors read the module-level
-    # DATASET_NAME (star-imported default); main() rebinds it from the CLI.
-    global DATASET_NAME
-
     parser = argparse.ArgumentParser(description="Run In-Context Learning (ICL) inference for code review generation")
 
     # Model arguments
@@ -694,8 +675,6 @@ def main():
 
     args = parser.parse_args()
     judge_config = build_judge_config(args) if args.llm_judge else None
-
-    DATASET_NAME = args.dataset
 
     # Resolve default data paths from the dataset registry (identical to the
     # legacy TRAIN/TEST_DATA_DIR constants for the default dataset)
@@ -802,7 +781,7 @@ def main():
                 judged_results,
                 args.test_data_path,
                 args.max_samples,
-                DATASET_NAME,
+                args.dataset,
                 judge_config,
                 args
             )
@@ -813,7 +792,7 @@ def main():
                 results,
                 args.test_data_path,
                 args.max_samples,
-                DATASET_NAME,
+                args.dataset,
                 judge_config,
                 args
             )

@@ -12,11 +12,7 @@ Prompt versions (D-023, KI-014):
 from src.utils import constants
 from src.utils.helper import extract_input_target
 
-SYSTEM_PROMPT = (
-    "You are a code reviewer. Output exactly ONE concise, actionable comment "
-    "on the code. No restating, no extra context, no pleasantries. "
-    "Recommend to use up to 60 words. (longer if needed)"
-)
+SYSTEM_PROMPT = constants.CAUSAL_REVIEW_SYSTEM_PROMPT
 
 
 def build_icl_prompt_seq2seq(examples, test_code, dataset_name, prompt_version="v1"):

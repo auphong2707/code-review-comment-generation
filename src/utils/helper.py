@@ -50,9 +50,6 @@ def normalize_model_name(name: str) -> str:
     return MODEL_NAME_ALIASES.get(name, name)
 
 
-def count_trainable(model):
-    return sum(p.numel() for p in model.parameters() if p.requires_grad)
-
 def set_seed(seed: int = SEED):
     random.seed(seed)
     np.random.seed(seed)
@@ -203,11 +200,7 @@ def build_prompt_messages(data_point, dataset_name: str = None):
     messages = [
         {
             "role": "system",
-            "content": (
-                "You are a code reviewer. Output exactly ONE concise, actionable comment "
-                "on the code. No restating, no extra context, no pleasantries. "
-                "Recommend to use up to 60 words. (longer if needed)"
-            ),
+            "content": CAUSAL_REVIEW_SYSTEM_PROMPT,
         },
         {
             "role": "user",
@@ -345,18 +338,21 @@ def prepare_dataset_for_qwen_llms(tokenizer_name: str, mask_code_loss: bool = Tr
 
     return train_dataset, val_dataset, test_dataset, tokenizer
 
-def load_model_and_tokenizer(model_directory, model_name, model_method):
+def load_model_and_tokenizer(model_directory, model_name, model_method,
+                             attn_implementation: str = "flash_attention_2"):
     """Load a model for inference.
 
     Args:
         model_directory (str): The directory containing the model files.
         model_name (str): The name of the model to load ("codet5", "plbart", "qwen15", "qwen25", "qwen25-0.5b")
-        model_method (str): The PEFT method to train model
+        model_method (str): The adaptation method used to train the model.
+        attn_implementation (str): Attention backend for causal models (default: "flash_attention_2").
     Returns:
-        AutoModelForCausalLM: The loaded model.
+        Tuple[AutoModelForCausalLM, AutoTokenizer]: The loaded model and tokenizer.
     """
     model_name = normalize_model_name(model_name)
     model, tokenizer = None, None
+    attn = attn_implementation if torch.cuda.is_available() else None
 
     # 1. Load the tokenizer first
     tokenizer = AutoTokenizer.from_pretrained(model_directory)
@@ -372,7 +368,7 @@ def load_model_and_tokenizer(model_directory, model_name, model_method):
                 torch_dtype=torch.bfloat16,
                 device_map="auto",
                 trust_remote_code=True,
-                attn_implementation="flash_attention_2"
+                attn_implementation=attn,
             )
 
     # 3. Load the model in case the method is PEFT
@@ -389,7 +385,7 @@ def load_model_and_tokenizer(model_directory, model_name, model_method):
                 torch_dtype=torch.bfloat16,
                 device_map="auto",
                 trust_remote_code=True,
-                attn_implementation="flash_attention_2"
+                attn_implementation=attn,
             )
         else:
             raise ValueError(f"Unknown model name: {model_name}")

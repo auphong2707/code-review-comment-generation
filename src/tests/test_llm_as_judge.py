@@ -185,15 +185,14 @@ def test_evaluation_scripts_import_with_judge_disabled(monkeypatch):
     helper_module.extract_input_target = lambda *args, **kwargs: ("", "")
     helper_module.normalize_model_name = lambda name: name
 
+    import src.utils.constants as real_constants
+
     constants_module = types.ModuleType("utils.constants")
+    constants_module.__dict__.update(
+        {k: v for k, v in real_constants.__dict__.items() if not k.startswith("__")}
+    )
     constants_module.TEST_DATA_DIR = "test.jsonl"
     constants_module.TRAIN_DATA_DIR = "train.jsonl"
-    constants_module.SEED = 42
-    constants_module.DATASET_NAME = "acra_by_ls_pt"
-    constants_module.OUTPUT_MAX_LENGTH = 256
-    constants_module.OUTPUT_MIN_LENGTH = 2
-    constants_module.NUM_BEAMS = 3
-    constants_module.INPUT_MAX_LENGTH = 512
     constants_module.HUGGINGFACE_REPO_ID = "repo"
 
     utils_module = types.ModuleType("utils")
