@@ -3,7 +3,7 @@ from typing import Any, Iterable, Mapping
 from .cache import JsonlCache, make_cache_key
 from .config import JudgeConfig
 from .parser import parse_judge_output
-from .prompt import build_messages
+from .prompt import as_text, build_messages
 from .scorer import aggregate_scores, score_components
 
 
@@ -17,14 +17,6 @@ REPAIR_INSTRUCTION = (
     'Respond with exactly {"c":<1-5>,"g":<1-5>,"a":<1-5>,"s":<1-5>,"q":<1-5>} '
     "using integer values from 1 to 5 and no other text."
 )
-
-
-def _to_text(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, list):
-        return " ".join(str(item) for item in value)
-    return str(value)
 
 
 def _select_column(record: Mapping[str, Any], explicit: str, candidates, label: str) -> str:
@@ -53,9 +45,9 @@ def normalize_record(record: Mapping[str, Any], config: JudgeConfig) -> dict:
     reference_column = _select_column(record, config.reference_column, REFERENCE_COLUMNS, "reference")
 
     return {
-        "code_or_diff": _to_text(record[code_column]),
-        "prediction": _to_text(record[prediction_column]),
-        "reference": _to_text(record[reference_column]),
+        "code_or_diff": as_text(record[code_column]),
+        "prediction": as_text(record[prediction_column]),
+        "reference": as_text(record[reference_column]),
     }
 
 

@@ -27,7 +27,7 @@ def truncate_middle(text: str, max_chars: int) -> str:
     return text[:head] + marker + text[-tail:]
 
 
-def _as_text(value) -> str:
+def as_text(value) -> str:
     if value is None:
         return ""
     if isinstance(value, list):
@@ -35,10 +35,13 @@ def _as_text(value) -> str:
     return str(value)
 
 
+_as_text = as_text
+
+
 def build_user_prompt(code_or_diff, prediction, reference, max_code_chars: int) -> str:
-    code_text = truncate_middle(_as_text(code_or_diff), max_code_chars).replace("```", "`\\`\\`")
-    prediction_text = json.dumps(_as_text(prediction), ensure_ascii=False)
-    reference_text = json.dumps(_as_text(reference), ensure_ascii=False)
+    code_text = truncate_middle(as_text(code_or_diff), max_code_chars).replace("```", "`\\`\\`")
+    prediction_text = json.dumps(as_text(prediction), ensure_ascii=False)
+    reference_text = json.dumps(as_text(reference), ensure_ascii=False)
 
     return (
         "Code or code change:\n"

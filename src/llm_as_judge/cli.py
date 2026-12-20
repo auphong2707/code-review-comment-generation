@@ -5,6 +5,7 @@ import os
 from typing import List
 
 from .config import JudgeConfig
+from .integration import load_raw_jsonl
 from .qwen_judge import score_records
 
 
@@ -25,11 +26,6 @@ def _write_csv(path: str, rows: List[dict]) -> None:
         writer.writerows(rows)
 
 
-def _load_jsonl(path: str) -> List[dict]:
-    with open(path, "r", encoding="utf-8") as f:
-        return [json.loads(line) for line in f if line.strip()]
-
-
 def _write_jsonl(path: str, rows: List[dict]) -> None:
     with open(path, "w", encoding="utf-8") as f:
         for row in rows:
@@ -41,7 +37,7 @@ def load_rows(path: str) -> tuple[str, List[dict]]:
     if suffix == ".csv":
         return "csv", _load_csv(path)
     if suffix == ".jsonl":
-        return "jsonl", _load_jsonl(path)
+        return "jsonl", load_raw_jsonl(path)
     raise ValueError(f"unsupported input format '{suffix}'; expected .csv or .jsonl")
 
 

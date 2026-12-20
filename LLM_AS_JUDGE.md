@@ -1,71 +1,110 @@
-# LLM-as-Judge
+# LLM-as-Judge Evaluation
 
-This extension adds a Qwen-based rubric judge alongside BLEU-4, Exact Match, and BERTScore for review comment generation. It is complementary to string/embedding metrics and should not be treated as a replacement for BLEU or BERTScore.
+This package (`src/llm_as_judge/`) provides post-hoc rubric evaluation alongside BLEU-4, Exact Match, ROUGE, BERTScore, and METEOR for automated code-review comment generation. Judge scores serve as complementary automatic evidence and do not alter training, checkpoint selection, or generated predictions.
 
-## Model Path
+## Judge Models (Downloaded via Hugging Face on `A100-vast`)
 
-The default local Hugging Face model path is:
+Fetch judge weights on the `A100-vast` login node from Hugging Face:
 
-```text
-assets/models/llm-judge/Qwen2.5-Coder-3B-Instruct
+```bash
+bash scripts/pool/fetch_judge_models.sh
 ```
 
-Pass another local path with `--judge-model-path` when needed.
+This populates:
+- **Primary judge (Phase 2 & 3)**: `assets/models/llm-judge/Qwen2.5-Coder-3B-Instruct` (`--judge-backend qwen`, prefix `qwen_judge_`)
+- **Cross-family judge (Phase 3 revision)**: `assets/models/llm-judge/Llama-3.1-8B-Instruct` (`--judge-backend hf-chat`, prefix `llama_judge_`)
 
-## Required Inputs
+## Rubric and Score Aggregation
 
-Each judged sample needs:
+Each sample is scored pointwise (`qwen_judge_v1` prompt) on five integer dimensions (`1` to `5`):
+- `c` (`0.35`): Technical correctness
+- `g` (`0.25`): Groundedness in the visible code or diff
+- `a` (`0.20`): Actionability
+- `s` (`0.10`): Specificity
+- `q` (`0.10`): Conciseness
 
-- code/diff input: auto-detected from columns such as `code_or_diff`, `patch`, or `code`, or set explicitly with `--code-column` for the standalone CLI and `--judge-code-column` for integrated scripts.
-- prediction: auto-detected from `prediction`, or set explicitly with `--prediction-column` / `--judge-prediction-column`.
-- reference: auto-detected from `reference` or `msg`, or set explicitly with `--reference-column` / `--judge-reference-column`.
+Hard caps apply after the weighted sum (`0.35*c + 0.25*g + 0.20*a + 0.10*s + 0.10*q`):
+- If `c <= 2` or `g <= 2`: `score = min(score, 2.5)`
+- If `a <= 2`: `score = min(score, 3.5)`
+- If `q <= 2`: `score = min(score, 4.0)`
 
-## Standalone CLI
+Across valid runs for a sample, the aggregator emits 11 columns (`<prefix>` defaults to `qwen_judge_`, or `llama_judge_` for the Llama judge):
+`<prefix>score` (`mean - 0.25 * std`), `<prefix>mean`, `<prefix>median`, `<prefix>std`, `<prefix>agreement`, `<prefix>norm`, `<prefix>k`, `<prefix>valid_runs`, `<prefix>parse_errors`, `<prefix>model`, and `<prefix>prompt_version`.
+
+## Standalone CLI (`src.llm_as_judge.cli`)
+
+Score a `.jsonl` or `.csv` file on `A100-vast`:
 
 ```bash
 python -m src.llm_as_judge.cli input.jsonl output.jsonl \
   --judge-model-path assets/models/llm-judge/Qwen2.5-Coder-3B-Instruct \
-  --judge-local-files-only
+  --judge-local-files-only --judge-k 3
 ```
 
-Mock smoke test without loading the real model:
+Run a deterministic mock check without loading model weights:
 
 ```bash
-python -m src.llm_as_judge.cli input.jsonl output.jsonl \
+python -m src.llm_as_judge.cli input.jsonl /tmp/judge_mock_out.jsonl \
   --mock --judge-k 1 --judge-temperature 0.0 --judge-no-sample
 ```
 
-## Integrated Usage
+## Integrated Evaluation (`re_eval_model` & `icl_inference`)
 
-Re-evaluate a trained model with judge columns appended:
+Re-evaluate a trained checkpoint with judge columns written to a separate JSON file:
 
 ```bash
-python src/re_eval_model.py \
-  --model_directory ./results-cc/code-t5/codet5_fmft_official_0.0001 \
+python -m src.re_eval_model \
+  --model_directory assets/models/review-code-generation/codet5_fmft_official_0.0005 \
   --model_name codet5 \
   --model_method fmft \
+  --dataset trans_review \
   --llm-judge \
-  --judge-model-path assets/models/llm-judge/Qwen2.5-Coder-3B-Instruct
+  --judge-model-path assets/models/llm-judge/Qwen2.5-Coder-3B-Instruct \
+  --judge-local-files-only \
+  --judge-output-path /tmp/codet5_fmft_judged.json
 ```
 
-Run ICL inference with judge columns appended:
+Run ICL inference with optional judge scoring:
 
 ```bash
-python src/icl_inference.py \
+python -m src.icl_inference \
   --model_name qwen25 \
   --num_examples 3 \
   --selection_method random \
+  --attn-implementation eager \
   --llm-judge \
-  --judge-model-path assets/models/llm-judge/Qwen2.5-Coder-3B-Instruct
+  --judge-model-path assets/models/llm-judge/Qwen2.5-Coder-3B-Instruct \
+  --judge-local-files-only \
+  --judge-output-path /tmp/qwen25_icl_judged.json
 ```
 
-Use `--judge-output-path` to write judged output to a separate JSON file.
+## Batch Table Scoring (`tools/update_llm_judge_tables.py`)
 
-## Score Fields
+`tools/update_llm_judge_tables.py` scores saved result artifacts without rerunning generation. Frozen paper Tables 1–5 live under `assets/models/llm-as-judge/table-results/` (read-only; produced at `k=3`). Always pass `--out-root` when testing or running new passes so frozen artifacts stay untouched.
 
-- `qwen_judge_score`: final score, computed as `qwen_judge_mean - penalty_lambda * qwen_judge_std`.
-- `qwen_judge_mean`: average score across valid judge runs.
-- `qwen_judge_std`: population standard deviation across valid judge runs.
-- `qwen_judge_agreement`: frequency of the modal rounded score divided by valid runs.
+### Mock Table Verification (No GPU Required)
 
-Other columns include `qwen_judge_median`, `qwen_judge_norm`, `qwen_judge_k`, `qwen_judge_valid_runs`, `qwen_judge_parse_errors`, `qwen_judge_model`, and `qwen_judge_prompt_version`.
+```bash
+python tools/update_llm_judge_tables.py \
+  --mock \
+  --job-group trans-review-finetuned \
+  --limit-jobs 1 \
+  --limit-samples 3 \
+  --judge-batch-size 3 \
+  --out-root /tmp/rcg-tables-mock
+```
+
+### Split Table Run on `A100-vast`
+
+```bash
+OUT_ROOT="assets/results/a100-eager-judges/qwen-tables"
+COMMON_ARGS="--judge-model-path assets/models/llm-judge/Qwen2.5-Coder-3B-Instruct --judge-local-files-only --judge-device cuda --judge-batch-size 2 --judge-k 3 --out-root $OUT_ROOT --log-level INFO"
+
+python tools/update_llm_judge_tables.py --job-group trans-review-finetuned $COMMON_ARGS
+python tools/update_llm_judge_tables.py --job-group code-reviewer-finetuned $COMMON_ARGS
+python tools/update_llm_judge_tables.py --job-group trans-review-icl $COMMON_ARGS
+python tools/update_llm_judge_tables.py --job-group code-reviewer-icl $COMMON_ARGS
+python tools/update_llm_judge_tables.py --job-group all --summary-only --out-root "$OUT_ROOT" --log-level INFO
+```
+
+For the Llama-3.1-8B-Instruct cross-judge pass (Phase 3 revision), pass `--judge-backend hf-chat --judge-column-prefix llama_judge_ --judge-model-path assets/models/llm-judge/Llama-3.1-8B-Instruct --judge-top-k 20 --judge-repetition-penalty 1.05` and `--sample-index-file paper/generated/cr_judge_subset.json` on CodeReviewer jobs (automated in `scripts/pool/split_work.sh`).

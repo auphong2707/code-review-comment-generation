@@ -11,10 +11,28 @@ sample* first and hands the judge canonical ``code_or_diff``/``prediction``/
 import json
 import os
 
-from tqdm import tqdm
+try:
+    from tqdm import tqdm
+except ImportError:
+    class tqdm:  # type: ignore[no-redef]
+        def __init__(self, iterable=None, **_kwargs):
+            self._iterable = iterable
+
+        def __iter__(self):
+            return iter(self._iterable or ())
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def update(self, _n=1):
+            pass
 
 from .config import JudgeConfig
-from .qwen_judge import CODE_COLUMNS, MockJudge, QwenJudge
+from .prompt import as_text
+from .qwen_judge import CODE_COLUMNS
 from .qwen_judge import make_judge as _make_judge
 from .scorer import JUDGE_COLUMNS  # re-exported for consumers
 
@@ -92,16 +110,11 @@ def build_judge_config(args):
 
 
 def load_raw_jsonl(path):
-    with open(path, "r") as f:
+    with open(path, "r", encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
 
 
-def value_as_text(value):
-    if value is None:
-        return ""
-    if isinstance(value, list):
-        return " ".join(str(item) for item in value)
-    return str(value)
+value_as_text = as_text
 
 
 def get_sample_code_for_judge(sample, dataset_name, explicit_column=None):

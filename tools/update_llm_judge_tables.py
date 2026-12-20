@@ -12,15 +12,13 @@ import sys
 from pathlib import Path
 from typing import Iterable, Mapping
 
-from tqdm import tqdm
-
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from src.llm_as_judge import JudgeConfig
-from src.llm_as_judge.integration import JUDGE_COLUMNS, failed_judge_result
+from src.llm_as_judge.integration import JUDGE_COLUMNS, failed_judge_result, tqdm
 from src.llm_as_judge.qwen_judge import make_judge
 
 
